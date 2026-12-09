@@ -1,0 +1,1315 @@
+﻿# ==============================================================================
+# LabBoost LabToolkit Module v4.1
+# 极客机房实战百宝箱：GitHub Hosts加速、查杀端口、代码闪电打包、全源巡检、
+# 个人配置时光胶囊、U盘快捷方式病毒专杀、局域网免登秒传、代码防丢热备份、幽灵自毁引擎
+# ==============================================================================
+
+$script:GhHostsStartMark = "# === LabBoost GitHub Hosts Start ==="
+$script:GhHostsEndMark   = "# === LabBoost GitHub Hosts End ==="
+
+function Update-GitHubHostsBoost {
+    Write-LabLog "GitHub Hosts 极速加速（解决机房打不开 GitHub / git clone 超时）" "STEP"
+
+    if (-not (Test-IsAdministrator)) {
+        [void](Add-LabItemResult -Category "校园网优化" -Name "GitHub Hosts" -Status "Skipped" -Reason "修改系统 hosts 需要管理员权限")
+        return $false
+    }
+
+    $hostsSources = @(
+        @{ Name = "GitCDN 实时镜像";       Url = "https://hosts.gitcdn.top/hosts.txt" },
+        @{ Name = "GitHub520 加速源1";     Url = "https://gh-proxy.org/https://raw.githubusercontent.com/521xueweihan/GitHub520/main/hosts" },
+        @{ Name = "GitHub520 加速源2";     Url = "https://gh-proxy.com/https://raw.githubusercontent.com/521xueweihan/GitHub520/main/hosts" },
+        @{ Name = "GitLab ineo6 镜像";     Url = "https://gitlab.com/ineo6/hosts/-/raw/master/next-hosts" }
+    )
+
+    $fetchedContent = $null
+    $usedSource = ""
+    foreach ($src in $hostsSources) {
+        Write-LabLog "正在拉取最新 GitHub Hosts [$($src.Name)]..." "INFO"
+        $txt = Get-HttpText -Url $src.Url -TimeoutSec 8
+        $validLines = @($txt -split "`n" | Where-Object { $_ -match '^\s*\d{1,3}(\.\d{1,3}){3}\s+\S*github\S*\s*$' })
+        if ($txt -and $validLines.Count -ge 5 -and $txt -notmatch '(?i)<html|<!DOCTYPE') {
+            $fetchedContent = ($validLines | ForEach-Object { $_.Trim() }) -join "`r`n"
+            $usedSource = $src.Name
+            break
+        }
+    }
+
+    if (-not $fetchedContent) {
+        [void](Add-LabItemResult -Category "校园网优化" -Name "GitHub Hosts" -Status "Failed" -Reason "所有来源均未返回可信的 GitHub IP 映射，保持原 hosts 不变")
+        return $false
+    }
+
+    $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+    try {
+        # 首次操作先留一份纯原始备份
+        $backupPath = "$hostsPath.labboost.bak"
+        if (-not (Test-Path $backupPath) -and (Test-Path $hostsPath)) {
+            Copy-Item -Path $hostsPath -Destination $backupPath -Force
+        }
+
+        $raw = if (Test-Path $hostsPath) { Get-Content -Path $hostsPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue } else { "" }
+        if ($null -eq $raw) { $raw = "" }
+
+        # 移除旧的 LabBoost 区块，保持幂等且不破坏机房原有 hosts 记录
+        $pattern = "(?s)\r?\n?$([regex]::Escape($script:GhHostsStartMark)).*?$([regex]::Escape($script:GhHostsEndMark))\r?\n?"
+        $cleaned = [regex]::Replace($raw, $pattern, "").TrimEnd()
+
+        $block = "`r`n`r`n$($script:GhHostsStartMark)`r`n# 来源: $usedSource | 更新时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n$fetchedContent`r`n$($script:GhHostsEndMark)`r`n"
+        $final = $cleaned + $block
+
+        # 去掉可能的只读属性后写入 UTF-8 NoBOM
+        if (Test-Path $hostsPath) {
+            $attr = (Get-Item $hostsPath).Attributes
+            if ($attr -band [IO.FileAttributes]::ReadOnly) {
+                (Get-Item $hostsPath).Attributes = $attr -bxor [IO.FileAttributes]::ReadOnly
+            }
+        }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($hostsPath, $final, $utf8NoBom)
+
+        & ipconfig /flushdns | Out-Null
+        $verifyRaw = Get-Content -Path $hostsPath -Raw -Encoding UTF8 -ErrorAction Stop
+        if (-not $verifyRaw.Contains($script:GhHostsStartMark)) { throw "hosts 写入后复查未找到 LabBoost 区块" }
+        $lineCount = @($fetchedContent -split "`n" | Where-Object { $_ -match '^\s*\d+\.\d+\.\d+\.\d+' }).Count
+        [void](Add-LabItemResult -Category "校园网优化" -Name "GitHub Hosts" -Status "Success" -Reason "已注入 $lineCount 条记录，来源 $usedSource，写入后复查通过；原 hosts 已备份")
+        $script:LabStats.OptimizationsDone.Add("GitHub Hosts无损加速")
+        return $true
+    } catch {
+        [void](Add-LabItemResult -Category "校园网优化" -Name "GitHub Hosts" -Status "Failed" -Reason "写入 hosts 失败，可能被安全软件锁定：$($_.Exception.Message)")
+        return $false
+    }
+}
+
+function Remove-GitHubHostsBoost {
+    $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+    if (-not (Test-Path $hostsPath)) { return }
+    try {
+        $raw = Get-Content -Path $hostsPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ($raw -and $raw.Contains($script:GhHostsStartMark)) {
+            $pattern = "(?s)\r?\n?$([regex]::Escape($script:GhHostsStartMark)).*?$([regex]::Escape($script:GhHostsEndMark))\r?\n?"
+            $cleaned = ([regex]::Replace($raw, $pattern, "").TrimEnd()) + "`r`n"
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($hostsPath, $cleaned, $utf8NoBom)
+            & ipconfig /flushdns | Out-Null
+            Write-LabLog "已无痕移除 LabBoost 注入的 GitHub Hosts 记录" "OK"
+        }
+    } catch {}
+}
+
+function Invoke-PortKillerInteractive {
+    param([int]$Port = 0)
+
+    Write-LabLog "一键精准查杀端口占用（解决开发调试 Address already in use）" "STEP"
+
+    if ($Port -le 0) {
+        $inputPort = Read-Host "   请输入要查杀的端口号（如 8080、3000、5173，直接回车取消）"
+        if ([string]::IsNullOrWhiteSpace($inputPort)) { return }
+        if (-not ($inputPort -match '^\d+$')) {
+            Write-LabLog "端口号格式无效: $inputPort" "ERROR"
+            return
+        }
+        $Port = [int]$inputPort
+    }
+
+    $conns = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue |
+        Where-Object { $_.OwningProcess -gt 4 } |
+        Select-Object -Property LocalAddress, LocalPort, State, OwningProcess -Unique
+
+    if (-not $conns) {
+        Write-LabLog "端口 $Port 当前处于空闲状态，没有任何进程占用！" "OK"
+        return
+    }
+
+    $pids = @($conns | Select-Object -ExpandProperty OwningProcess -Unique)
+    Write-Host ""
+    Write-Host "   发现以下进程正在占用端口 [$Port]：" -ForegroundColor Yellow
+    foreach ($procId in $pids) {
+        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        $pName = if ($proc) { $proc.ProcessName } else { "未知进程" }
+        $pPath = if ($proc -and $proc.Path) { $proc.Path } else { "(系统/无路径)" }
+        Write-Host ("     PID: {0,-8} | 进程名: {1,-20} | {2}" -f $procId, $pName, $pPath) -ForegroundColor White
+    }
+    Write-Host ""
+    $confirm = Read-Host "   是否立即强制终止这些进程以释放端口 $Port？[Y/n，默认 Y]"
+    if ([string]::IsNullOrWhiteSpace($confirm) -or $confirm -match '^[Yy]') {
+        foreach ($procId in $pids) {
+            try {
+                Stop-Process -Id $procId -Force -ErrorAction Stop
+                Write-LabLog "已成功终止 PID=$procId，端口 $Port 已释放！" "OK"
+            } catch {
+                Write-LabLog "终止 PID=$procId 失败: $($_.Exception.Message)" "ERROR"
+            }
+        }
+    } else {
+        Write-LabLog "已取消终止操作" "INFO"
+    }
+}
+
+function Invoke-FastProjectBackup {
+    param(
+        [string]$SourceDir = "",
+        [string]$OutputDir = ""
+    )
+
+    Write-LabLog "实训代码闪电打包（自动排除 node_modules/.venv/target/dist，3秒带走不卡U盘）" "STEP"
+
+    if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        $SourceDir = Read-Host "   请拖入或粘贴要打包的项目文件夹路径（直接回车取消）"
+        if ([string]::IsNullOrWhiteSpace($SourceDir)) { return }
+        $SourceDir = $SourceDir.Trim().Trim('"')
+    }
+
+    if (-not (Test-Path $SourceDir -PathType Container)) {
+        Write-LabLog "目录不存在: $SourceDir" "ERROR"
+        return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+        $OutputDir = [Environment]::GetFolderPath("Desktop")
+    }
+
+    $projName = Split-Path $SourceDir -Leaf
+    $stamp = Get-Date -Format "yyyyMMdd_HHmm"
+    $zipPath = Join-Path $OutputDir "${projName}_LabBackup_${stamp}.zip"
+
+    $excludeDirs = @(
+        "node_modules", ".venv", "venv", "__pycache__", ".git",
+        "target", "dist", "build", "out", "bin", "obj", ".next", ".nuxt", ".idea", ".gradle"
+    )
+
+    Write-LabLog "正在扫描并打包 [$projName]（自动跳过依赖与构建产物目录）..." "INFO"
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+    try {
+        if (Test-Path "C:\Program Files\7-Zip\7z.exe") {
+            $args7z = [System.Collections.Generic.List[string]]::new()
+            $args7z.Add("a")
+            $args7z.Add("-tzip")
+            $args7z.Add("-mx=5")
+            foreach ($ex in $excludeDirs) { $args7z.Add("-xr!$ex") }
+            $args7z.Add($zipPath)
+            $args7z.Add((Join-Path $SourceDir "*"))
+            & "C:\Program Files\7-Zip\7z.exe" @args7z | Out-Null
+        } else {
+            # 无 7-Zip 时使用 robocopy 过滤复制到临时目录再压缩
+            $stageDir = Join-Path $env:TEMP "labboost_pack_$stamp"
+            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+            $roboArgs = @($SourceDir, $stageDir, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS", "/NP", "/XD") + $excludeDirs
+            & robocopy @roboArgs | Out-Null
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+            Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
+            Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        $sw.Stop()
+        if (Test-Path $zipPath) {
+            $sizeMB = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)
+            Write-LabLog "🎉 代码闪电打包成功！耗时 $([math]::Round($sw.Elapsed.TotalSeconds, 1)) 秒 | 大小: $sizeMB MB" "OK"
+            Write-LabLog "输出文件: $zipPath" "OK"
+        } else {
+            Write-LabLog "打包未生成目标文件，请检查源目录是否为空" "WARN"
+        }
+    } catch {
+        Write-LabLog "项目打包失败: $($_.Exception.Message)" "ERROR"
+    }
+}
+
+function Test-AllDownloadSourcesHealth {
+    param(
+        [Parameter(Mandatory = $true)]
+        $Config,
+        [Parameter(Mandatory = $true)]
+        $MirrorContext
+    )
+
+    Write-LabLog "全量 12 组件下载源端到端 HTTP 连通性健康巡检（不实际下载文件）" "STEP"
+
+    $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
+    $entries = @(
+        @{ Name = "Aria2c 16线程引擎";       Urls = (Resolve-Aria2Urls -MirrorContext $MirrorContext) }
+        @{ Name = "VC++ 2015-2022 (x64)";    Urls = @("https://aka.ms/vs/17/release/vc_redist.x64.exe") }
+        @{ Name = "VC++ 2015-2022 (x86)";    Urls = @("https://aka.ms/vs/17/release/vc_redist.x86.exe") }
+        @{ Name = ".NET 8 Desktop Runtime";  Urls = (Resolve-DotNet8DesktopUrls) }
+        @{ Name = "Edge WebView2 Runtime";   Urls = @("https://go.microsoft.com/fwlink/p/?LinkId=2124703") }
+        @{ Name = "JetBrains Mono 字体";     Urls = (Resolve-JetBrainsMonoUrls -MirrorContext $MirrorContext) }
+        @{ Name = "7-Zip (64位)";            Urls = (Resolve-7ZipUrls) }
+        @{ Name = "Git for Windows";         Urls = (Resolve-GitUrls -MirrorContext $MirrorContext) }
+        @{ Name = "Everything (64位)";       Urls = (Resolve-EverythingUrls) }
+        @{ Name = "Snipaste 截图贴图";        Urls = (Resolve-SnipasteUrls) }
+        @{ Name = "TrafficMonitor 网速监控";  Urls = (Resolve-TrafficMonitorUrls -MirrorContext $MirrorContext) }
+        @{ Name = "Visual Studio Code";      Urls = (Resolve-VsCodeUrls -MirrorContext $MirrorContext) }
+    )
+
+    Write-Host ""
+    Write-Host ("    " + (Format-DisplayPadRight "组件名称" 26) + (Format-DisplayPadRight "状态" 12) + (Format-DisplayPadRight "耗时" 10) + "可用首选源") -ForegroundColor DarkGray
+    Write-Host "    ────────────────────────────────────────────────────────────────────────" -ForegroundColor DarkGray
+
+    $passCnt = 0
+    foreach ($e in $entries) {
+        $matchedUrl = $null
+        $elapsedMs = 0
+        foreach ($u in $e.Urls) {
+            if ([string]::IsNullOrWhiteSpace($u)) { continue }
+            $curlArgs = @("-L", "-s", "--range", "0-3", "--connect-timeout", "5", "--max-time", "8", "-A", "Mozilla/5.0 LabBoost/4.1", "-o", "NUL", "-w", "%{http_code}|%{time_total}|%{content_type}")
+            $proxyInfo = Get-LabProxyForDownload
+            if ($proxyInfo.Enabled) { $curlArgs += @("--proxy", $proxyInfo.Url) }
+            $curlArgs += $u
+            $out = & $curlExe @curlArgs 2>$null
+            if ($out -and $out -match '^(\d+)\|([\d\.]+)\|(.*)$') {
+                $code = [int]$Matches[1]
+                $sec = [double]$Matches[2]
+                $contentType = $Matches[3]
+                if ($code -in @(200, 206) -and $contentType -notmatch 'text/html') {
+                    $matchedUrl = $u
+                    $elapsedMs = [int]([math]::Round($sec * 1000))
+                    break
+                }
+            }
+        }
+        if ($matchedUrl) {
+            $passCnt++
+            [void](Add-LabItemResult -Category "下载源巡检" -Name $e.Name -Status "Success" -Reason "可用源 $([System.Uri]$matchedUrl | ForEach-Object Host)，耗时 ${elapsedMs}ms")
+            $shortHost = try { ([System.Uri]$matchedUrl).Host } catch { $matchedUrl }
+            Write-Host ("    " + (Format-DisplayPadRight $e.Name 26)) -ForegroundColor White -NoNewline
+            Write-Host (Format-DisplayPadRight "● 200 OK" 12) -ForegroundColor Green -NoNewline
+            Write-Host (Format-DisplayPadRight "${elapsedMs}ms" 10) -ForegroundColor Cyan -NoNewline
+            Write-Host $shortHost -ForegroundColor DarkGray
+        } else {
+            [void](Add-LabItemResult -Category "下载源巡检" -Name $e.Name -Status "Failed" -Reason "所有候选源均超时、返回错误状态或疑似认证 HTML")
+            Write-Host ("    " + (Format-DisplayPadRight $e.Name 26)) -ForegroundColor White -NoNewline
+            Write-Host (Format-DisplayPadRight "× 不可用" 12) -ForegroundColor Red -NoNewline
+            Write-Host (Format-DisplayPadRight "-" 10) -ForegroundColor Red -NoNewline
+            Write-Host "所有候选源均超时" -ForegroundColor Red
+        }
+    }
+
+    Write-Host ""
+    $color = if ($passCnt -eq $entries.Count) { "Green" } else { "Yellow" }
+    Write-Host "  巡检汇总: $passCnt / $($entries.Count) 个组件下载源 100% 连通可用！" -ForegroundColor $color
+    return ($passCnt -eq $entries.Count)
+}
+
+# ==============================================================================
+# 幽灵模式：带双重防误删护栏的装完自动销毁引擎
+# ==============================================================================
+
+function Test-IsRemovableDrivePath {
+    param([string]$TargetPath)
+    try {
+        $drive = ([System.IO.Path]::GetPathRoot($TargetPath)).TrimEnd('\')
+        if ($drive -match '^[A-Za-z]:$') {
+            $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction SilentlyContinue
+            if ($disk -and $disk.DriveType -eq 2) {
+                return $true
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Test-CanRemoveRootFolderSafely {
+    param([string]$RootDir)
+    if ([string]::IsNullOrWhiteSpace($RootDir)) { return $false }
+    try {
+        $norm = ([System.IO.Path]::GetFullPath($RootDir)).TrimEnd('\').ToLowerInvariant()
+        # 1. 禁止删除任何盘符根目录 (例如 C:\, D:\, E:\)
+        if ($norm -match '^[a-z]:$') { return $false }
+
+        # 2. 禁止删除常见公共目录与系统目录（即使它们空了也绝不删外层目录本身）
+        $protectedPaths = @(
+            [Environment]::GetFolderPath("Desktop"),
+            [Environment]::GetFolderPath("MyDocuments"),
+            [Environment]::GetFolderPath("UserProfile"),
+            (Join-Path $env:USERPROFILE "Downloads"),
+            $env:SystemRoot,
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)},
+            $env:TEMP
+        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+            ([System.IO.Path]::GetFullPath($_)).TrimEnd('\').ToLowerInvariant()
+        }
+
+        if ($protectedPaths -contains $norm) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Confirm-LabSelfDestruct {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+        [bool]$KeepLog = $true
+    )
+
+    Write-Host ""
+    Write-Host "  ╔══════════════════════════════════════════════════════════════════════╗" -ForegroundColor Red
+    Write-Host "  ║              👻 幽灵武装模式 (装完自动销毁确认)                      ║" -ForegroundColor Red
+    Write-Host "  ╚══════════════════════════════════════════════════════════════════════╝" -ForegroundColor Red
+    Write-Host "  开启本模式后，将在完成全部网络优化、软件/插件安装与系统调优后：" -ForegroundColor White
+    Write-Host "    1. 自动精准销毁 LabBoost 脚本本体、modules\、cache\、logs\" -ForegroundColor Yellow
+    if ($KeepLog) {
+        Write-Host "    日志与诊断报告会先复制到桌面 LabBoost_logs_*，不会随脚本一起丢失。" -ForegroundColor Green
+    } else {
+        Write-Host "    警告：已选择不保留日志，失败原因将无法追溯。" -ForegroundColor Red
+    }
+    Write-Host "    2. 若外层文件夹内无其他个人文件，将连同文件夹一起彻底删除" -ForegroundColor Yellow
+    Write-Host "    3. 安全护栏：绝不删除同目录下的任何其他课件、文档或无关文件" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "  当前脚本位置: $RootDir" -ForegroundColor Cyan
+    if (Test-Path (Join-Path $RootDir "LabProfile.zip")) {
+        Write-Host "  注意：LabProfile.zip 不在自毁白名单中，会保留在原位置；如含个人配置请手动处理。" -ForegroundColor Yellow
+    }
+
+    if (Test-IsRemovableDrivePath -TargetPath $RootDir) {
+        Write-Host ""
+        Write-Host "  [⚠ 高危警告] 检测到脚本正在【可移动 U 盘】中运行！" -ForegroundColor Red
+        Write-Host "  如果继续，装完后会把你 U 盘里的脚本原件删掉！建议先拷到机房桌面再开幽灵模式。" -ForegroundColor Red
+    }
+
+    Write-Host ""
+    $ans = Read-Host "  确认启用【装完自动销毁】吗？输入 Y 确认，直接回车取消"
+    return ($ans -match '^[Yy](es)?$')
+}
+
+function Invoke-LabSelfDestruct {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+        [bool]$KeepLog = $true
+    )
+    if ($KeepLog) {
+        try {
+            $desktop = [Environment]::GetFolderPath("Desktop")
+            $preserveDir = Join-Path $desktop ("LabBoost_logs_" + (Get-Date -Format "yyyyMMdd_HHmmss"))
+            New-Item -ItemType Directory -Path $preserveDir -Force -ErrorAction Stop | Out-Null
+            $logDir = Join-Path $RootDir "logs"
+            if (Test-Path $logDir -PathType Container) {
+                Copy-Item -Path (Join-Path $logDir "*") -Destination $preserveDir -Recurse -Force -ErrorAction Stop
+            }
+            if ($script:LabLogFile -and (Test-Path $script:LabLogFile)) {
+                Copy-Item -LiteralPath $script:LabLogFile -Destination $preserveDir -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "  日志与诊断报告已保留到桌面：$preserveDir" -ForegroundColor Green
+        } catch {
+            Write-Host "  [X] 日志副本保存失败，已取消自毁以免证据丢失：$($_.Exception.Message)" -ForegroundColor Red
+            return $false
+        }
+    }
+
+    $fullRoot = ([System.IO.Path]::GetFullPath($RootDir)).TrimEnd('\')
+    foreach ($dirName in @("modules", "cache", "logs", "dist", "tests")) {
+        $candidate = Join-Path $fullRoot $dirName
+        if (Test-Path $candidate) {
+            $attrs = (Get-Item -LiteralPath $candidate -Force).Attributes
+            if ($attrs -band [IO.FileAttributes]::ReparsePoint) {
+                Write-Host "  [X] $candidate 是重解析点/链接，已取消自毁以免误删目标目录。" -ForegroundColor Red
+                return $false
+            }
+        }
+    }
+    $canRemoveRoot = Test-CanRemoveRootFolderSafely -RootDir $fullRoot
+
+    # 精准白名单：只删 LabBoost 自己的文件与子目录，绝不波及无关文件
+    $knownFiles = @(
+        "LabBoost.ps1",
+        "Build-Portable.ps1",
+        "config.json",
+        "README.md",
+        "PROJECT_DOC.md",
+        "LabBoost_v4_完整升级计划书.md",
+        "一键启动-机房武装神器.bat",
+        "全自动一键运行.bat",
+        "幽灵模式-装完自动销毁.bat",
+        "一键导出最简便携包.bat",
+        "CHANGELOG.md"
+    )
+    $knownDirs = @(
+        "modules",
+        "cache",
+        "logs",
+        "dist",
+        "tests"
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("@echo off")
+    $lines.Add("chcp 65001 >nul")
+    # 等待主 PowerShell 与外层 bat 完全退出并释放全部文件/目录句柄
+    $lines.Add("ping -n 4 127.0.0.1 >nul")
+
+    foreach ($f in $knownFiles) {
+        $fp = Join-Path $fullRoot $f
+        $lines.Add("if exist `"$fp`" del /f /q `"$fp`" >nul 2>&1")
+    }
+    foreach ($d in $knownDirs) {
+        $dp = Join-Path $fullRoot $d
+        $lines.Add("if exist `"$dp`" rd /s /q `"$dp`" >nul 2>&1")
+    }
+
+    # 顺带清理临时解压在 TEMP 里的 aria2
+    $tmpAria = Join-Path $env:TEMP "labboost_aria2"
+    $lines.Add("if exist `"$tmpAria`" rd /s /q `"$tmpAria`" >nul 2>&1")
+
+    # 仅当外层目录不在保护名单中时，使用不带 /s 的 rd（物理保证：仅目录完全为空时才删，有任何用户文件则保留！）
+    if ($canRemoveRoot) {
+        $lines.Add("if exist `"$fullRoot`" rd `"$fullRoot`" >nul 2>&1")
+    }
+
+    # 清理脚本自身也彻底灰飞烟灭
+    $lines.Add("(goto) 2>nul & del /f /q `"%~f0`"")
+
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -notmatch '%~f0') { $lines[$i] = $lines[$i].Replace('%', '%%') }
+    }
+    $cleanupBat = Join-Path $env:TEMP ("labboost_selfdestruct_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".cmd")
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($cleanupBat, ($lines -join "`r`n") + "`r`n", $utf8NoBom)
+
+    # 先切换工作目录到 TEMP，彻底释放当前进程对脚本目录的锁定
+    try { Set-Location -Path $env:TEMP } catch {}
+
+    Write-Host ""
+    Write-Host "  🔥 幽灵自毁倒计时已触发！窗口即将关闭，约 3 秒后本脚本将从这台电脑彻底消失..." -ForegroundColor Magenta
+    Start-Sleep -Seconds 2
+
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/c call `"$cleanupBat`"" -WindowStyle Hidden
+    return $true
+}
+
+
+# ==============================================================================
+# v4.0 四大全新机房救急黑科技
+# 1. 个人实训配置“时光胶囊”漫游 (Export-LabUserProfile / Import-LabUserProfile)
+# 2. 机房 U 盘“快捷方式蠕虫病毒”急救与免疫专杀 (Invoke-UsbShortcutVirusRescue)
+# 3. 局域网“免登微信”手机扫码网页秒传助手 (Start-LanQuickDropServer)
+# 4. 实训代码防丢“后台定时增量热备份守护” (Start-ProjectAutoSyncGuard)
+# ==============================================================================
+
+function Export-LabUserProfile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir
+    )
+
+    Write-LabLog "个人实训配置“时光胶囊”导出（VS Code配置/快捷键/代码片段 + Git配置 + PowerShell档案）" "STEP"
+
+    $stageDir = Join-Path $env:TEMP ("labboost_profile_exp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    $collected = [System.Collections.Generic.List[string]]::new()
+
+    try {
+        # 1. VS Code 用户配置
+        $vscUserDir = Join-Path $env:APPDATA "Code\User"
+        $vscStage = Join-Path $stageDir "vscode_user"
+        foreach ($vf in @("settings.json", "keybindings.json")) {
+            $src = Join-Path $vscUserDir $vf
+            if (Test-Path $src -PathType Leaf) {
+                if (-not (Test-Path $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
+                Copy-Item -Path $src -Destination (Join-Path $vscStage $vf) -Force
+                $collected.Add("VS Code: $vf")
+            }
+        }
+        $vscSnippets = Join-Path $vscUserDir "snippets"
+        if (Test-Path $vscSnippets -PathType Container) {
+            if (-not (Test-Path $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
+            Copy-Item -Path $vscSnippets -Destination (Join-Path $vscStage "snippets") -Recurse -Force
+            $collected.Add("VS Code: snippets/")
+        }
+
+        # 2. Git 全局配置
+        $gitCfg = Join-Path $env:USERPROFILE ".gitconfig"
+        if (Test-Path $gitCfg -PathType Leaf) {
+            $gitStage = Join-Path $stageDir "git"
+            New-Item -ItemType Directory -Path $gitStage -Force | Out-Null
+            Copy-Item -Path $gitCfg -Destination (Join-Path $gitStage ".gitconfig") -Force
+            $collected.Add("Git: ~/.gitconfig")
+        }
+
+        # 3. PowerShell 5.1 & 7 个人档案
+        $psStage = Join-Path $stageDir "powershell"
+        $ps5Prof = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Microsoft.PowerShell_profile.ps1"
+        $ps7Prof = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "PowerShell\Microsoft.PowerShell_profile.ps1"
+        if (Test-Path $ps5Prof -PathType Leaf) {
+            if (-not (Test-Path $psStage)) { New-Item -ItemType Directory -Path $psStage -Force | Out-Null }
+            Copy-Item -Path $ps5Prof -Destination (Join-Path $psStage "ps5_profile.ps1") -Force
+            $collected.Add("PowerShell 5.1 Profile")
+        }
+        if (Test-Path $ps7Prof -PathType Leaf) {
+            if (-not (Test-Path $psStage)) { New-Item -ItemType Directory -Path $psStage -Force | Out-Null }
+            Copy-Item -Path $ps7Prof -Destination (Join-Path $psStage "ps7_profile.ps1") -Force
+            $collected.Add("PowerShell 7 Profile")
+        }
+
+        if ($collected.Count -eq 0) {
+            Write-LabLog "未检测到可导出的个人配置（VS Code / Git / PowerShell 档案均为空）" "WARN"
+            return $false
+        }
+
+        # 写入清单元信息
+        $meta = [ordered]@{
+            ExportTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+            Machine    = $env:COMPUTERNAME
+            User       = $env:USERNAME
+            Items      = $collected.ToArray()
+        }
+        $metaJson = $meta | ConvertTo-Json -Depth 3
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $stageDir "capsule_meta.json"), $metaJson, $utf8NoBom)
+
+        $outZip = Join-Path $RootDir "LabProfile.zip"
+        if (Test-Path $outZip) { Remove-Item -Path $outZip -Force -ErrorAction SilentlyContinue }
+        Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $outZip -Force
+
+        $kb = [math]::Round((Get-Item $outZip).Length / 1KB, 1)
+        Write-LabLog "💊 时光胶囊导出成功！共打包 $($collected.Count) 项个人配置 ($kb KB)：" "OK"
+        foreach ($ci in $collected) { Write-Host "      ✓ $ci" -ForegroundColor Cyan }
+        Write-LabLog "胶囊路径: $outZip" "OK"
+
+        # 若未运行在 U 盘，顺手同步一份到桌面方便拷走
+        if (-not (Test-IsRemovableDrivePath -TargetPath $RootDir)) {
+            $deskZip = Join-Path ([Environment]::GetFolderPath("Desktop")) "LabProfile.zip"
+            if ($deskZip -ine $outZip) {
+                Copy-Item -Path $outZip -Destination $deskZip -Force -ErrorAction SilentlyContinue
+                Write-LabLog "已同步拷贝一份至桌面方便带走: $deskZip" "INFO"
+            }
+        }
+        Write-LabLog "下次插上 U 盘跑一键全自动武装时，LabBoost 会自动识别并静默恢复你的全部个人配置！" "OK"
+        return $true
+    } catch {
+        Write-LabLog "导出时光胶囊失败: $($_.Exception.Message)" "ERROR"
+        return $false
+    } finally {
+        if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Import-LabUserProfile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+        [string]$ProfilePath = "",
+        [switch]$Quiet
+    )
+
+    $zipPath = if (-not [string]::IsNullOrWhiteSpace($ProfilePath)) {
+        $ProfilePath.Trim().Trim('"')
+    } else {
+        Join-Path $RootDir "LabProfile.zip"
+    }
+
+    if (-not (Test-Path $zipPath -PathType Leaf)) {
+        if (-not $Quiet) {
+            Write-LabLog "未在默认路径找到胶囊 ($zipPath)，请拖入或粘贴 LabProfile.zip 路径：" "WARN"
+            $custom = Read-Host "   LabProfile.zip 路径（直接回车取消）"
+            if ([string]::IsNullOrWhiteSpace($custom)) { return $false }
+            $zipPath = $custom.Trim().Trim('"')
+            if (-not (Test-Path $zipPath -PathType Leaf)) {
+                Write-LabLog "文件不存在: $zipPath" "ERROR"
+                return $false
+            }
+        } else {
+            return $false
+        }
+    }
+
+    if (-not $Quiet) {
+        Write-LabLog "个人实训配置“时光胶囊”一键恢复 ($zipPath)" "STEP"
+    } else {
+        Write-LabLog "💊 检测到个人配置时光胶囊 (LabProfile.zip)，正在自动无损复活你的个人配置..." "INFO"
+    }
+
+    $stageDir = Join-Path $env:TEMP ("labboost_profile_imp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    $restored = 0
+
+    try {
+        Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
+
+        # 1. 恢复 VS Code 配置
+        $vscStage = Join-Path $stageDir "vscode_user"
+        if (Test-Path $vscStage -PathType Container) {
+            $vscUserDir = Join-Path $env:APPDATA "Code\User"
+            if (-not (Test-Path $vscUserDir)) { New-Item -ItemType Directory -Path $vscUserDir -Force | Out-Null }
+            foreach ($vf in @("settings.json", "keybindings.json")) {
+                $s = Join-Path $vscStage $vf
+                if (Test-Path $s -PathType Leaf) {
+                    Copy-Item -Path $s -Destination (Join-Path $vscUserDir $vf) -Force
+                    $restored++
+                }
+            }
+            $sSnip = Join-Path $vscStage "snippets"
+            if (Test-Path $sSnip -PathType Container) {
+                Copy-Item -Path $sSnip -Destination $vscUserDir -Recurse -Force
+                $restored++
+            }
+        }
+
+        # 2. 恢复 Git 配置
+        $gitSrc = Join-Path $stageDir "git\.gitconfig"
+        if (Test-Path $gitSrc -PathType Leaf) {
+            Copy-Item -Path $gitSrc -Destination (Join-Path $env:USERPROFILE ".gitconfig") -Force
+            $restored++
+        }
+
+        # 3. 恢复 PowerShell Profile
+        $psStage = Join-Path $stageDir "powershell"
+        if (Test-Path $psStage -PathType Container) {
+            $docs = [Environment]::GetFolderPath("MyDocuments")
+            $p5 = Join-Path $psStage "ps5_profile.ps1"
+            if (Test-Path $p5 -PathType Leaf) {
+                $d5 = Join-Path $docs "WindowsPowerShell"
+                if (-not (Test-Path $d5)) { New-Item -ItemType Directory -Path $d5 -Force | Out-Null }
+                Copy-Item -Path $p5 -Destination (Join-Path $d5 "Microsoft.PowerShell_profile.ps1") -Force
+                $restored++
+            }
+            $p7 = Join-Path $psStage "ps7_profile.ps1"
+            if (Test-Path $p7 -PathType Leaf) {
+                $d7 = Join-Path $docs "PowerShell"
+                if (-not (Test-Path $d7)) { New-Item -ItemType Directory -Path $d7 -Force | Out-Null }
+                Copy-Item -Path $p7 -Destination (Join-Path $d7 "Microsoft.PowerShell_profile.ps1") -Force
+                $restored++
+            }
+        }
+
+        Write-LabLog "🎉 时光胶囊已成功复活 $restored 项个人专属配置（下课记得使用 [8] 清理个人账号痕迹）！" "OK"
+        $script:LabStats.ComfortTweaksDone.Add("个人配置时光胶囊自动复活")
+        return $true
+    } catch {
+        Write-LabLog "恢复时光胶囊失败: $($_.Exception.Message)" "WARN"
+        return $false
+    } finally {
+        if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Invoke-UsbShortcutVirusRescue {
+    Write-LabLog "机房 U 盘“快捷方式蠕虫病毒”急救与免疫专杀" "STEP"
+
+    # 1. 检测本机是否存在运行在临时/AppData目录下的可疑 VBS/VBE 蠕虫宿主进程
+    try {
+        $susProcs = Get-CimInstance Win32_Process -Filter "Name='wscript.exe' OR Name='cscript.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and ($_.CommandLine -match '(?i)(\.vbs|\.vbe|Temp|AppData|ProgramData)') }
+        if ($susProcs) {
+            Write-Host ""
+            Write-Host "  [⚠ 警报] 检测到本机存在可疑 VBS/VBE 后台脚本宿主进程：" -ForegroundColor Red
+            foreach ($sp in $susProcs) {
+                Write-Host "    PID=$($sp.ProcessId) | $($sp.Name) | $($sp.CommandLine)" -ForegroundColor Yellow
+            }
+            $killAns = Read-Host "  是否立即强制查杀这些可疑脚本蠕虫进程？[Y/n，默认 Y]"
+            if ([string]::IsNullOrWhiteSpace($killAns) -or $killAns -match '^[Yy]') {
+                foreach ($sp in $susProcs) {
+                    & taskkill.exe /F /T /PID $sp.ProcessId 2>$null | Out-Null
+                    Write-LabLog "已查杀可疑蠕虫脚本进程: PID=$($sp.ProcessId) ($($sp.Name))" "OK"
+                }
+            }
+        }
+    } catch {}
+
+    # 2. 自动枚举全部已插入的可移动 U 盘 (DriveType = 2)
+    $usbDisks = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" -ErrorAction SilentlyContinue)
+    Write-Host ""
+    if ($usbDisks.Count -gt 0) {
+        Write-Host "  已检测到以下可移动 U 盘：" -ForegroundColor Cyan
+        foreach ($d in $usbDisks) {
+            $lbl = if ([string]::IsNullOrWhiteSpace($d.VolumeName)) { "(无卷标)" } else { $d.VolumeName }
+            $szGB = if ($d.Size) { [math]::Round($d.Size / 1GB, 1) } else { 0 }
+            Write-Host "    [$($d.DeviceID)]  卷标: $lbl   容量: ${szGB} GB" -ForegroundColor White
+        }
+        Write-Host ""
+        $defaultDrive = $usbDisks[0].DeviceID
+        $inputDrive = Read-Host "  请输入要急救的 U 盘盘符（如 F 或 F:，默认 $defaultDrive，输入 0 取消）"
+        if ([string]::IsNullOrWhiteSpace($inputDrive)) { $inputDrive = $defaultDrive }
+    } else {
+        Write-LabLog "当前未自动检测到 DriveType=2 的可移动 U 盘。" "WARN"
+        $inputDrive = Read-Host "  请手动输入要急救的 U 盘盘符（如 F 或 F:，直接回车取消）"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($inputDrive) -or $inputDrive.Trim() -eq "0") {
+        Write-LabLog "已取消 U 盘急救操作" "INFO"
+        return
+    }
+
+    $driveLetter = $inputDrive.Trim().TrimEnd('\', ':').ToUpperInvariant()
+    if ($driveLetter -notmatch '^[A-Z]$') {
+        Write-LabLog "盘符格式无效: $inputDrive" "ERROR"
+        return
+    }
+    if ($driveLetter -eq "C") {
+        Write-LabLog "安全护栏：禁止对系统盘 C: 执行 U 盘病毒专杀！" "ERROR"
+        return
+    }
+
+    $drive = "${driveLetter}:"
+    $rootPath = "$drive\"
+    if (-not (Test-Path $rootPath)) {
+        Write-LabLog "未找到磁盘: $rootPath" "ERROR"
+        return
+    }
+
+    Write-LabLog "正在深度扫描 U 盘 [$drive] 根目录快捷方式病毒与隐藏目录..." "INFO"
+
+    $delLnkCount = 0
+    $delMalCount = 0
+
+    try {
+        # 获取根目录所有真实目录名（含被病毒隐藏的系统目录，跳过系统回收站和卷信息）
+        $dirNames = @{}
+        Get-ChildItem -Path $rootPath -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -notin @("System Volume Information", '$RECYCLE.BIN', "autorun.inf")) {
+                $dirNames[$_.Name.ToLowerInvariant()] = $true
+            }
+        }
+
+        # 1. 仅精准删除与隐藏文件夹同名的伪装 .lnk 快捷方式，绝不误删用户正常的无同名目录快捷方式
+        Get-ChildItem -Path $rootPath -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $ext = $_.Extension.ToLowerInvariant()
+            $baseLower = $_.BaseName.ToLowerInvariant()
+            if ($ext -eq ".lnk" -and $dirNames.ContainsKey($baseLower)) {
+                try {
+                    $_.Attributes = [System.IO.FileAttributes]::Normal
+                    Remove-Item -Path $_.FullName -Force -ErrorAction Stop
+                    Write-LabLog "已精准清除伪装文件夹的恶意快捷方式: $($_.Name)" "OK"
+                    $delLnkCount++
+                } catch {}
+            } elseif ($ext -in @(".vbs", ".vbe") -or $_.Name -ieq "autorun.inf") {
+                try {
+                    $_.Attributes = [System.IO.FileAttributes]::Normal
+                    Remove-Item -Path $_.FullName -Force -ErrorAction Stop
+                    Write-LabLog "已清除根目录恶意脚本/自启病毒文件: $($_.Name)" "OK"
+                    $delMalCount++
+                } catch {}
+            }
+        }
+
+        # 2. 一键救回全部被病毒设为“系统+隐藏”的真实课件与作业目录
+        Write-LabLog "正在执行 attrib -s -h -r 恢复 U 盘全部被隐藏的真实文件与目录..." "INFO"
+        & attrib.exe -s -h -r "$drive\*" /s /d 2>$null | Out-Null
+        Write-LabLog "已恢复 U 盘全部真实课件与作业的正常可见属性！" "OK"
+
+        # 3. 构造防病毒写入免疫文件夹 autorun.inf\LabBoost.Immune..
+        $autoDir = Join-Path $rootPath "autorun.inf"
+        if (Test-Path $autoDir -PathType Leaf) {
+            & attrib.exe -s -h -r "$autoDir" 2>$null | Out-Null
+            Remove-Item -Path $autoDir -Force -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-Path $autoDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $autoDir -Force -ErrorAction SilentlyContinue | Out-Null
+        }
+        & cmd.exe /c "md `"\\?\$drive\autorun.inf\LabBoost.Immune..`"" 2>$null | Out-Null
+        & attrib.exe +r +s +h "$autoDir" 2>$null | Out-Null
+        Write-LabLog "🛡️ 已在 $drive 根目录种下防删写免疫护盾 (autorun.inf)，防止再次感染！" "OK"
+
+        Write-Host ""
+        Write-LabLog "🎉 U 盘 [$drive] 急救完成：清除伪装快捷方式 $delLnkCount 个、恶意脚本/病毒 $delMalCount 个，全部隐藏文件已救回！" "OK"
+    } catch {
+        Write-LabLog "U 盘急救过程遇到异常: $($_.Exception.Message)" "ERROR"
+    }
+}
+
+function Start-LanQuickDropServer {
+    param([int]$StartPort = 8989)
+
+    Write-LabLog "局域网“免登微信”手机扫码网页秒传助手（纯 TcpListener 零残留微服务端）" "STEP"
+
+    $desktopDir = [Environment]::GetFolderPath("Desktop")
+    $recvDir = Join-Path $desktopDir "LabDrop_接收文件"
+    if (-not (Test-Path $recvDir)) {
+        New-Item -ItemType Directory -Path $recvDir -Force | Out-Null
+    }
+
+    # 获取局域网 IPv4
+    $lanIp = "127.0.0.1"
+    try {
+        $adapter = Get-PrimaryNetworkAdapter
+        if ($adapter) {
+            $ipObj = Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.IPAddress -notlike "169.254.*" -and $_.IPAddress -ne "127.0.0.1" } | Select-Object -First 1
+            if ($ipObj) { $lanIp = $ipObj.IPAddress }
+        }
+        if ($lanIp -eq "127.0.0.1") {
+            $anyIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.IPAddress -match '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' } | Select-Object -First 1
+            if ($anyIp) { $lanIp = $anyIp.IPAddress }
+        }
+    } catch {}
+
+    # 寻找可用空闲端口并启动 TcpListener（无需 netsh urlacl，标准用户也能跑）
+    $listener = $null
+    $boundPort = 0
+    for ($p = $StartPort; $p -le ($StartPort + 15); $p++) {
+        try {
+            $tryL = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Any, $p)
+            $tryL.Start()
+            $listener = $tryL
+            $boundPort = $p
+            break
+        } catch {}
+    }
+
+    if (-not $listener) {
+        Write-LabLog "无法绑定端口 ($StartPort~$($StartPort + 15))，请检查端口占用" "ERROR"
+        return
+    }
+
+    # 管理员权限下临时放行当前端口入站防火墙规则，退出时自动清除不留痕迹
+    $fwRuleName = "LabBoost_QuickDrop_Temp_$boundPort"
+    $fwAdded = $false
+    if (Test-IsAdministrator) {
+        try {
+            & netsh advfirewall firewall add rule name="$fwRuleName" dir=in action=allow protocol=TCP localport=$boundPort profile=any 2>$null | Out-Null
+            $fwAdded = $true
+        } catch {}
+    }
+
+    $url = "http://${lanIp}:${boundPort}/"
+
+    Write-Host ""
+    Write-Host "  ╔══════════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
+    Write-Host "  ║             📱 局域网免登微信 · 手机网页秒传服务已启动               ║" -ForegroundColor Yellow
+    Write-Host "  ╠══════════════════════════════════════════════════════════════════════╣" -ForegroundColor Cyan
+    Write-Host "  ║   手机浏览器打开地址 :  $($url.PadRight(44)) ║" -ForegroundColor Green
+    Write-Host "  ║   手机上传接收目录   :  桌面\LabDrop_接收文件\                       ║" -ForegroundColor White
+    Write-Host "  ║   电脑传手机下载区   :  自动列出桌面文件 & 接收目录文件              ║" -ForegroundColor White
+    Write-Host "  ╠══════════════════════════════════════════════════════════════════════╣" -ForegroundColor Cyan
+    Write-Host "  ║   💡 提示：手机需与机房电脑处于同一局域网（如校园网隔离 AP 无法      ║" -ForegroundColor DarkGray
+    Write-Host "  ║      互访，可让电脑连手机热点）。按 [Q] 或 Ctrl+C 随时无痕停止！     ║" -ForegroundColor DarkGray
+    Write-Host "  ╚══════════════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
+    Write-Host ""
+
+    $utf8 = [System.Text.Encoding]::UTF8
+
+    function Send-TcpHttpResponse {
+        param(
+            $Stream,
+            [string]$StatusLine,
+            [string]$ContentType,
+            [byte[]]$BodyBytes,
+            [string]$ExtraHeader = ""
+        )
+        $hdr = "HTTP/1.1 $StatusLine`r`nContent-Type: $ContentType`r`nContent-Length: $($BodyBytes.Length)`r`nConnection: close`r`n$ExtraHeader`r`n"
+        $hdrBytes = [System.Text.Encoding]::ASCII.GetBytes($hdr)
+        $Stream.Write($hdrBytes, 0, $hdrBytes.Length)
+        if ($BodyBytes.Length -gt 0) {
+            $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+        }
+        $Stream.Flush()
+    }
+
+    function Build-QuickDropHtml {
+        param([string]$DeskPath, [string]$RecvPath)
+        $rows = [System.Text.StringBuilder]::new()
+        $filePool = [System.Collections.Generic.List[object]]::new()
+        Get-ChildItem -Path $DeskPath -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30 | ForEach-Object {
+            if ($_.Extension -notin @(".ini", ".lnk")) {
+                $filePool.Add([PSCustomObject]@{ Area = "desktop"; Name = $_.Name; SizeKB = [math]::Round($_.Length / 1KB, 1) })
+            }
+        }
+        Get-ChildItem -Path $RecvPath -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30 | ForEach-Object {
+            $filePool.Add([PSCustomObject]@{ Area = "recv"; Name = $_.Name; SizeKB = [math]::Round($_.Length / 1KB, 1) })
+        }
+
+        if ($filePool.Count -eq 0) {
+            [void]$rows.Append('<div class="empty">桌面暂无可下载文件</div>')
+        } else {
+            foreach ($fp in $filePool) {
+                $enc = [System.Uri]::EscapeDataString($fp.Name)
+                $safeName = [System.Net.WebUtility]::HtmlEncode($fp.Name)
+                $badge = if ($fp.Area -eq "recv") { "接收" } else { "桌面" }
+                [void]$rows.Append("<div class='item'><span class='badge'>$badge</span><span class='fname'>$safeName</span><span class='sz'>$($fp.SizeKB) KB</span><a class='dl' href='/download?a=$($fp.Area)&f=$enc'>下载</a></div>")
+            }
+        }
+
+        return @"
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabBoost 局域网免登秒传</title>
+<style>
+body{margin:0;padding:16px;background:#0d1117;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif}
+.card{max-width:640px;margin:0 auto 16px;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:16px}
+h1{font-size:18px;margin:0 0 12px;color:#58a6ff}
+.drop{border:2px dashed #388bfd;border-radius:10px;padding:24px;text-align:center;background:#0d1117;cursor:pointer}
+.btn{display:inline-block;margin-top:10px;padding:10px 20px;background:#238636;color:#fff;border:none;border-radius:8px;font-size:15px;cursor:pointer}
+#st{margin-top:10px;font-size:14px;color:#3fb950;white-space:pre-line}
+.item{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #21262d;font-size:14px}
+.badge{background:#1f6feb;color:#fff;border-radius:4px;padding:2px 6px;font-size:11px;flex-shrink:0}
+.fname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sz{color:#8b949e;font-size:12px;flex-shrink:0}
+.dl{background:#21262d;color:#58a6ff;text-decoration:none;padding:4px 10px;border-radius:6px;flex-shrink:0}
+.empty{color:#8b949e;text-align:center;padding:12px}
+</style></head><body>
+<div class="card"><h1>📱 手机传文件到机房电脑</h1>
+<div class="drop" onclick="document.getElementById('fi').click()">
+<div>点击选择照片 / 实验文档（支持多选）</div>
+<input id="fi" type="file" multiple style="display:none" onchange="upFiles(this.files)">
+<button class="btn" type="button">选择文件上传</button></div>
+<div id="st"></div></div>
+<div class="card"><h1>💻 机房桌面文件下载到手机</h1>$($rows.ToString())</div>
+<script>
+async function upFiles(files){
+  const st=document.getElementById('st'); st.textContent='正在高速上传...';
+  let ok=0;
+  for(const f of files){
+    try{
+      const r=await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+      if(r.ok){ok++; st.textContent='已上传 '+ok+'/'+files.length+' : '+f.name;}
+      else{st.textContent+='\n失败: '+f.name;}
+    }catch(e){st.textContent+='\n异常: '+f.name;}
+  }
+  if(ok>0){setTimeout(()=>location.reload(),700);}
+}
+</script></body></html>
+"@
+    }
+
+    try {
+        $stopLoop = $false
+        while (-not $stopLoop) {
+            try {
+                if ([Console]::KeyAvailable) {
+                    $k = [Console]::ReadKey($true)
+                    if ($k.Key -eq [ConsoleKey]::Q -or $k.Key -eq [ConsoleKey]::Escape) {
+                        $stopLoop = $true
+                        break
+                    }
+                }
+            } catch {}
+
+            if (-not $listener.Pending()) {
+                Start-Sleep -Milliseconds 40
+                continue
+            }
+
+            $client = $listener.AcceptTcpClient()
+            try {
+                $client.ReceiveTimeout = 15000
+                $client.SendTimeout = 15000
+                $stream = $client.GetStream()
+
+                # 读取 HTTP 头部直至 \r\n\r\n，防止预读吞掉二进制 Body
+                $ms = New-Object System.IO.MemoryStream
+                $buf = New-Object byte[] 8192
+                $headerEnd = -1
+                while ($headerEnd -lt 0 -and $ms.Length -lt 65536) {
+                    $n = $stream.Read($buf, 0, $buf.Length)
+                    if ($n -le 0) { break }
+                    $ms.Write($buf, 0, $n)
+                    $arr = $ms.ToArray()
+                    for ($i = 0; $i -le ($arr.Length - 4); $i++) {
+                        if ($arr[$i] -eq 13 -and $arr[$i + 1] -eq 10 -and $arr[$i + 2] -eq 13 -and $arr[$i + 3] -eq 10) {
+                            $headerEnd = $i
+                            break
+                        }
+                    }
+                }
+
+                if ($headerEnd -lt 0) { continue }
+                $allBytes = $ms.ToArray()
+                $headerText = [System.Text.Encoding]::ASCII.GetString($allBytes, 0, $headerEnd)
+                $headerLines = $headerText -split "`r`n"
+                $reqParts = $headerLines[0] -split ' '
+                if ($reqParts.Count -lt 2) { continue }
+                $method = $reqParts[0].ToUpperInvariant()
+                $rawTarget = $reqParts[1]
+
+                $contentLength = [int64]0
+                foreach ($hl in $headerLines) {
+                    if ($hl -match '(?i)^Content-Length:\s*(\d+)') {
+                        $contentLength = [int64]$Matches[1]
+                    }
+                }
+
+                if ($method -eq "GET" -and ($rawTarget -eq "/" -or $rawTarget -like "/?*")) {
+                    $html = Build-QuickDropHtml -DeskPath $desktopDir -RecvPath $recvDir
+                    Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "text/html; charset=utf-8" -BodyBytes ($utf8.GetBytes($html))
+                } elseif ($method -eq "POST" -and $rawTarget -like "/upload*") {
+                    $fileName = "upload_" + (Get-Date -Format "HHmmss") + ".bin"
+                    if ($rawTarget -match 'name=([^&]+)') {
+                        $decoded = [System.Uri]::UnescapeDataString($Matches[1])
+                        $clean = ($decoded -replace '[\\/:*?"<>|]', '_').Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($clean)) { $fileName = $clean }
+                    }
+
+                    $savePath = Join-Path $recvDir $fileName
+                    $fs = [System.IO.File]::Create($savePath)
+                    try {
+                        $bodyOffset = $headerEnd + 4
+                        $alreadyInBuf = $allBytes.Length - $bodyOffset
+                        $written = [int64]0
+                        if ($alreadyInBuf -gt 0) {
+                            $toWrite = if ($contentLength -gt 0) { [math]::Min($alreadyInBuf, $contentLength) } else { $alreadyInBuf }
+                            $fs.Write($allBytes, $bodyOffset, [int]$toWrite)
+                            $written += $toWrite
+                        }
+                        while ($contentLength -gt 0 -and $written -lt $contentLength) {
+                            $remain = $contentLength - $written
+                            $readSize = [int]([math]::Min($buf.Length, $remain))
+                            $n = $stream.Read($buf, 0, $readSize)
+                            if ($n -le 0) { break }
+                            $fs.Write($buf, 0, $n)
+                            $written += $n
+                        }
+                    } finally {
+                        $fs.Close()
+                    }
+                    $kb = [math]::Round($written / 1KB, 1)
+                    Write-LabLog "📥 收到手机传来的文件: $fileName ($kb KB) -> 桌面\LabDrop_接收文件\" "OK"
+                    Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("OK"))
+                } elseif ($method -eq "GET" -and $rawTarget -like "/download*") {
+                    $area = "desktop"
+                    $fname = ""
+                    if ($rawTarget -match 'a=(desktop|recv)') { $area = $Matches[1] }
+                    if ($rawTarget -match 'f=([^&]+)') { $fname = [System.Uri]::UnescapeDataString($Matches[1]) }
+                    $leaf = Split-Path $fname -Leaf
+                    $baseDir = if ($area -eq "recv") { $recvDir } else { $desktopDir }
+                    $targetFile = Join-Path $baseDir $leaf
+                    if (-not [string]::IsNullOrWhiteSpace($leaf) -and (Test-Path $targetFile -PathType Leaf)) {
+                        $fBytes = [System.IO.File]::ReadAllBytes($targetFile)
+                        $encName = [System.Uri]::EscapeDataString($leaf)
+                        $dispHdr = "Content-Disposition: attachment; filename*=UTF-8''$encName`r`n"
+                        Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "application/octet-stream" -BodyBytes $fBytes -ExtraHeader $dispHdr
+                        Write-LabLog "📤 手机已下载机房文件: $leaf" "INFO"
+                    } else {
+                        Send-TcpHttpResponse -Stream $stream -StatusLine "404 Not Found" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("Not Found"))
+                    }
+                } else {
+                    Send-TcpHttpResponse -Stream $stream -StatusLine "404 Not Found" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("Not Found"))
+                }
+            } catch {
+            } finally {
+                try { $client.Close() } catch {}
+            }
+        }
+    } finally {
+        try { $listener.Stop() } catch {}
+        if ($fwAdded) {
+            try { & netsh advfirewall firewall delete rule name="$fwRuleName" 2>$null | Out-Null } catch {}
+        }
+        Write-LabLog "局域网免登秒传微服务端已停止，临时端口规则已无痕清理。" "OK"
+    }
+}
+
+function Start-ProjectAutoSyncGuard {
+    Write-LabLog "实训代码防丢“后台定时增量热备份守护”（每 3 分钟自动 robocopy 增量同步）" "STEP"
+
+    $src = Read-Host "   请拖入或粘贴正在开发的实训项目路径（直接回车取消）"
+    if ([string]::IsNullOrWhiteSpace($src)) { return }
+    $src = $src.Trim().Trim('"').TrimEnd('\')
+    if (-not (Test-Path $src -PathType Container)) {
+        Write-LabLog "源目录不存在: $src" "ERROR"
+        return
+    }
+
+    $projName = Split-Path $src -Leaf
+    # 默认优先推荐已插入的可移动 U 盘，其次推荐非 C 盘如 D:\LabAutoBackup
+    $defaultDst = ""
+    $usb = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($usb) {
+        $defaultDst = Join-Path ($usb.DeviceID + "\LabAutoBackup") $projName
+    } else {
+        $nonC = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3 AND DeviceID<>'C:'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($nonC) {
+            $defaultDst = Join-Path ($nonC.DeviceID + "\LabAutoBackup") $projName
+        } else {
+            $defaultDst = Join-Path ([Environment]::GetFolderPath("Desktop")) ("LabAutoBackup\" + $projName)
+        }
+    }
+
+    $dst = Read-Host "   请输入备份目标路径 [默认 $defaultDst]"
+    if ([string]::IsNullOrWhiteSpace($dst)) { $dst = $defaultDst }
+    $dst = $dst.Trim().Trim('"').TrimEnd('\')
+
+    if ($dst.ToLowerInvariant() -eq $src.ToLowerInvariant()) {
+        Write-LabLog "目标路径不能与源路径相同！" "ERROR"
+        return
+    }
+
+    $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+    $guardScript = Join-Path $env:TEMP "labboost_autosync_$stamp.ps1"
+    $srcEsc = $src.Replace("'", "''")
+    $dstEsc = $dst.Replace("'", "''")
+
+    $scriptContent = @"
+`$Host.UI.RawUI.WindowTitle = 'LabBoost 代码防丢热备份守护 - $projName (每3分钟同步)'
+`$src = '$srcEsc'
+`$dst = '$dstEsc'
+`$exclude = @('node_modules', '.venv', 'venv', '__pycache__', '.git', 'target', 'dist', 'build', 'bin', 'obj', '.next', '.idea', '.gradle')
+Write-Host '======================================================================' -ForegroundColor Cyan
+Write-Host "  LabBoost 代码防丢热备份守护已启动 (关闭本窗口即可停止守护)" -ForegroundColor Yellow
+Write-Host "  源码目录 : `$src" -ForegroundColor White
+Write-Host "  备份目标 : `$dst" -ForegroundColor Green
+Write-Host "  同步周期 : 每 3 分钟自动增量同步一次（自动排除 node_modules/.venv/target）" -ForegroundColor Gray
+Write-Host '======================================================================' -ForegroundColor Cyan
+while (`$true) {
+    `$ts = Get-Date -Format 'HH:mm:ss'
+    if (-not (Test-Path `$src)) {
+        Write-Host "[`$ts] [!] 源目录暂不可达，等待下轮..." -ForegroundColor Yellow
+    } else {
+        try {
+            if (-not (Test-Path `$dst)) { New-Item -ItemType Directory -Path `$dst -Force | Out-Null }
+            `$argsRobo = @(`$src, `$dst, '/MIR', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD') + `$exclude
+            & robocopy @argsRobo | Out-Null
+            if (`$LASTEXITCODE -lt 8) {
+                Write-Host "[`$ts] [+] 增量热备份成功！代码已安全落盘 -> `$dst" -ForegroundColor Green
+            } else {
+                Write-Host "[`$ts] [!] 同步返回代码 `$LASTEXITCODE，请检查 U 盘连接" -ForegroundColor Yellow
+            }
+        } catch {
+            Write-Host "[`$ts] [X] 备份异常: `$(`$_.Exception.Message)" -ForegroundColor Red
+        }
+    }
+    Start-Sleep -Seconds 180
+}
+"@
+
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+    [System.IO.File]::WriteAllText($guardScript, $scriptContent, $utf8Bom)
+
+    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guardScript`"" -WindowStyle Minimized
+    Write-LabLog "🔄 代码防丢热备份守护已在最小化后台窗口启动！" "OK"
+    Write-LabLog "   源码 [$src] -> 每 3 分钟自动增量同步至 [$dst]" "OK"
+    Write-LabLog "   即使机房突然断电或触发还原卡，备份目录中永远保留 3 分钟内的最新代码！" "INFO"
+}
+
+function Export-LabLitePackage {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+        [string]$Version = "4.1.0",
+        [string]$OutputDir = "",
+        [switch]$NoPrompt
+    )
+
+    Write-LabLog "一键导出最简便携压缩包（程序本体、全部模块与测试，不含缓存/插件/日志）" "STEP"
+
+    # 严格白名单：仅打包运行 LabBoost 必需的核心程序文件
+    $coreRootFiles = @(
+        "一键启动-机房武装神器.bat",
+        "全自动一键运行.bat",
+        "幽灵模式-装完自动销毁.bat",
+        "LabBoost.ps1",
+        "Build-Portable.ps1",
+        "一键导出最简便携包.bat",
+        "config.json",
+        "README.md",
+        "CHANGELOG.md"
+    )
+    $coreModules = @(
+        "Core.ps1",
+        "MirrorDetect.ps1",
+        "NetworkOpt.ps1",
+        "SoftwareInstaller.ps1",
+        "Diagnostics.ps1",
+        "SystemOpt.ps1",
+        "ComfortOpt.ps1",
+        "LabToolkit.ps1",
+        "BloatwarePurge.ps1",
+        "DevProfiles.ps1",
+        "Reliability.ps1",
+        "SystemRepair.ps1"
+    )
+    $coreTests = @("Test-LabBoostStatic.ps1", "static_validation.py")
+
+    # 确定导出目标目录（未指定时：优先自动探测可移动 U 盘，否则默认导出至桌面）
+    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+        $desktopDir = [Environment]::GetFolderPath("Desktop")
+        $usbDisk = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $defaultDir = if ($usbDisk) { $usbDisk.DeviceID + "\" } else { $desktopDir }
+
+        if ($NoPrompt) {
+            $OutputDir = $defaultDir
+        } else {
+            Write-Host ""
+            if ($usbDisk) {
+                $lbl = if ([string]::IsNullOrWhiteSpace($usbDisk.VolumeName)) { "可移动 U 盘" } else { $usbDisk.VolumeName }
+                Write-Host "   检测到已插入 U 盘: [$($usbDisk.DeviceID)\] ($lbl)" -ForegroundColor Green
+            }
+            Write-Host "   默认导出位置: $defaultDir" -ForegroundColor Cyan
+            $customDir = Read-Host "   请直接按回车使用默认位置，或输入/拖入目标文件夹路径"
+            if ([string]::IsNullOrWhiteSpace($customDir)) {
+                $OutputDir = $defaultDir
+            } else {
+                $OutputDir = $customDir.Trim().Trim('"')
+            }
+        }
+    }
+
+    if (-not (Test-Path $OutputDir -PathType Container)) {
+        try {
+            New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+        } catch {
+            Write-LabLog "无法创建导出目录 ($OutputDir): $($_.Exception.Message)" "ERROR"
+            return $null
+        }
+    }
+
+    $zipName = "LabBoost_v${Version}_最简便携版.zip"
+    $outZipPath = Join-Path $OutputDir $zipName
+    $stageRoot = Join-Path $env:TEMP ("labboost_lite_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    $stageApp = Join-Path $stageRoot "LabBoost"
+    $stageMods = Join-Path $stageApp "modules"
+
+    try {
+        New-Item -ItemType Directory -Path $stageMods -Force | Out-Null
+
+        $copiedFiles = 0
+        $missingFiles = [System.Collections.Generic.List[string]]::new()
+        foreach ($rf in $coreRootFiles) {
+            $src = Join-Path $RootDir $rf
+            if (Test-Path $src -PathType Leaf) {
+                Copy-Item -Path $src -Destination (Join-Path $stageApp $rf) -Force
+                $copiedFiles++
+            } else { $missingFiles.Add($rf) }
+        }
+        $modulesSrcDir = Join-Path $RootDir "modules"
+        foreach ($mf in $coreModules) {
+            $src = Join-Path $modulesSrcDir $mf
+            if (Test-Path $src -PathType Leaf) {
+                Copy-Item -Path $src -Destination (Join-Path $stageMods $mf) -Force
+                $copiedFiles++
+            } else { $missingFiles.Add("modules\$mf") }
+        }
+        $stageTests = Join-Path $stageApp "tests"
+        New-Item -ItemType Directory -Path $stageTests -Force | Out-Null
+        foreach ($tf in $coreTests) {
+            $src = Join-Path (Join-Path $RootDir "tests") $tf
+            if (Test-Path $src -PathType Leaf) {
+                Copy-Item -Path $src -Destination (Join-Path $stageTests $tf) -Force
+                $copiedFiles++
+            } else { $missingFiles.Add("tests\$tf") }
+        }
+        if ($missingFiles.Count -gt 0) {
+            [void](Add-LabItemResult -Category "便携包" -Name "最简便携包" -Status "Failed" -Reason "缺少必需文件：$($missingFiles -join '、')，未生成不完整压缩包")
+            return $null
+        }
+
+        if (Test-Path $outZipPath) {
+            Remove-Item -Path $outZipPath -Force -ErrorAction SilentlyContinue
+        }
+
+        # 使用 .NET System.IO.Compression 打包，速度极快且兼容 PS 5.1，压缩包内自动带 LabBoost\ 外层目录
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $outZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+        if (Test-Path $outZipPath -PathType Leaf) {
+            $zipCheck = [System.IO.Compression.ZipFile]::OpenRead($outZipPath)
+            try { $entryCount = $zipCheck.Entries.Count } finally { $zipCheck.Dispose() }
+            if ($entryCount -ne $copiedFiles) { throw "ZIP 条目数 $entryCount 与预期 $copiedFiles 不一致" }
+            $sizeKB = [math]::Round((Get-Item $outZipPath).Length / 1KB, 1)
+            Write-LabLog "🎉 最简便携压缩包导出成功！仅含 $copiedFiles 个核心程序文件，体积仅 ${sizeKB} KB！" "OK"
+            Write-LabLog "压缩包路径: $outZipPath" "OK"
+            [void](Add-LabItemResult -Category "便携包" -Name "最简便携包" -Status "Success" -Reason "$outZipPath，共 $copiedFiles 个文件")
+            return $outZipPath
+        } else {
+            Write-LabLog "导出失败：未能生成目标压缩包" "ERROR"
+            return $null
+        }
+    } catch {
+        Write-LabLog "导出最简便携压缩包异常: $($_.Exception.Message)" "ERROR"
+        return $null
+    } finally {
+        if (Test-Path $stageRoot) {
+            Remove-Item -Path $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

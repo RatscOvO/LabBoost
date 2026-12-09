@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""LabBoost 跨平台静态验证：文件、JSON、版本、BOM/CRLF 与粗粒度括号平衡。"""
+import json, re, sys
+from pathlib import Path
+root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+required = ["LabBoost.ps1","Build-Portable.ps1","config.json","README.md","CHANGELOG.md",
+"一键启动-机房武装神器.bat","全自动一键运行.bat","幽灵模式-装完自动销毁.bat","一键导出最简便携包.bat",
+"modules/Core.ps1","modules/Reliability.ps1","modules/MirrorDetect.ps1","modules/NetworkOpt.ps1",
+"modules/SoftwareInstaller.ps1","modules/Diagnostics.ps1","modules/SystemOpt.ps1","modules/ComfortOpt.ps1",
+"modules/LabToolkit.ps1","modules/BloatwarePurge.ps1","modules/DevProfiles.ps1","modules/SystemRepair.ps1",
+"tests/Test-LabBoostStatic.ps1","tests/static_validation.py"]
+missing=[x for x in required if not (root/x).is_file()]
+if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
+config=json.loads((root/"config.json").read_text(encoding="utf-8"))
+assert config["meta"]["version"]=="4.1.0"
+assert config["settings"]["allowAutoPurgeMedium"] is False
+assert config["settings"]["enablePrefetchPipeline"] is False
+for path in root.rglob("*.ps1"):
+    data=path.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf"), f"{path} 缺少 UTF-8 BOM"
+    assert b"\r\n" in data, f"{path} 不是 CRLF"
+    text=data.decode("utf-8-sig")
+    # 粗粒度检查：去掉单/双引号字符串与行注释后统计括号；不替代 PowerShell Parser。
+    stripped=re.sub(r"'(?:''|[^'])*'", "''", text)
+    stripped=re.sub(r'"(?:`"|[^"])*"', '""', stripped)
+    stripped=re.sub(r"(?m)#.*$", "", stripped)
+    for a,b in [("{","}"),("(",")"),("[","]")]:
+        assert stripped.count(a)==stripped.count(b), f"{path} {a}{b} 数量不一致"
+print("LabBoost Python 静态验证通过")

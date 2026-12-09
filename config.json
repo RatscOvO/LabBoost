@@ -1,0 +1,476 @@
+{
+  "meta": {
+    "name": "LabBoost 机房一键武装神器 (v4.1 可靠性与系统修复版)",
+    "version": "4.1.0",
+    "author": "LabBoost",
+    "autoCountdownSeconds": 5
+  },
+  "settings": {
+    "enableCache": true,
+    "cacheDirName": "cache",
+    "toolsInstallDir": "C:\\LabTools",
+    "keepCampusDnsAsFallback": true,
+    "enableGitHubHostsBoost": true,
+    "autoPurgeBloatwareInPipeline": true,
+    "preferDomesticMirror": "auto",
+    "enableAria2Acceleration": true,
+    "downloadTimeoutSec": 180,
+    "downloadRetryCount": 3,
+    "enableVsCodeExtensionCache": true,
+    "autoPurgeLevel": "HIGH",
+    "allowAutoPurgeMedium": false,
+    "bloatwareCleanupRounds": 3,
+    "bloatwareUninstallTimeoutSec": 90,
+    "createPreRunBackup": true,
+    "createRestorePoint": false,
+    "exportDiagnosticReport": true,
+    "keepGhostLogCopy": true,
+    "minFreeDiskGB": 5,
+    "verifyAuthenticode": true,
+    "enableSystemRepairInPipeline": true,
+    "systemRepairAutoSafe": true,
+    "autoRepairMissingRuntimes": true,
+    "enablePrefetchPipeline": false,
+    "enableIfeoShieldInPipeline": false,
+    "dryRunDefault": false,
+    "cacheManifestEnabled": true,
+    "autoImportLabProfile": false
+  },
+  "dnsProviders": [
+    {
+      "name": "阿里 DNS",
+      "primary": "223.5.5.5",
+      "secondary": "223.6.6.6",
+      "region": "CN"
+    },
+    {
+      "name": "腾讯 DNSPod",
+      "primary": "119.29.29.29",
+      "secondary": "182.254.116.116",
+      "region": "CN"
+    },
+    {
+      "name": "火山引擎 TrafficRoute",
+      "primary": "180.184.1.1",
+      "secondary": "180.184.2.2",
+      "region": "CN"
+    },
+    {
+      "name": "114 DNS",
+      "primary": "114.114.114.114",
+      "secondary": "114.114.115.115",
+      "region": "CN"
+    },
+    {
+      "name": "百度 DNS",
+      "primary": "180.76.76.76",
+      "secondary": "223.5.5.5",
+      "region": "CN"
+    },
+    {
+      "name": "Cloudflare DNS",
+      "primary": "1.1.1.1",
+      "secondary": "1.0.0.1",
+      "region": "GLOBAL"
+    },
+    {
+      "name": "Google DNS",
+      "primary": "8.8.8.8",
+      "secondary": "8.8.4.4",
+      "region": "GLOBAL"
+    }
+  ],
+  "mirrorProbes": [
+    {
+      "id": "github_direct",
+      "name": "GitHub 直连",
+      "url": "https://github.com/robots.txt",
+      "type": "direct"
+    },
+    {
+      "id": "vscode_official",
+      "name": "VS Code 官方源",
+      "url": "https://update.code.visualstudio.com/api/update/win32-x64-user/stable/latest",
+      "type": "direct"
+    },
+    {
+      "id": "npmmirror",
+      "name": "阿里云 npmmirror 镜像",
+      "url": "https://registry.npmmirror.com/-/binary/git-for-windows/",
+      "type": "cn_mirror"
+    },
+    {
+      "id": "aliyun_mirror",
+      "name": "阿里云开源镜像站",
+      "url": "https://mirrors.aliyun.com/",
+      "type": "cn_mirror"
+    },
+    {
+      "id": "tuna",
+      "name": "清华大学 TUNA 镜像",
+      "url": "https://mirrors.tuna.tsinghua.edu.cn/",
+      "type": "cn_mirror"
+    },
+    {
+      "id": "ustc",
+      "name": "中科大 USTC 镜像",
+      "url": "https://mirrors.ustc.edu.cn/",
+      "type": "cn_mirror"
+    }
+  ],
+  "software": [
+    {
+      "id": "aria2",
+      "name": "Aria2c 16线程下载引擎",
+      "enabled": true,
+      "category": "engine",
+      "description": "轻量高速多线程下载内核，为后续大安装包提速拉满带宽"
+    },
+    {
+      "id": "vcredist_x64",
+      "name": "VC++ 2015-2022 运行库 (x64)",
+      "enabled": true,
+      "category": "runtime",
+      "description": "补齐64位软件必备运行库，杜绝缺少 VCRUNTIME140.dll 报错"
+    },
+    {
+      "id": "vcredist_x86",
+      "name": "VC++ 2015-2022 运行库 (x86)",
+      "enabled": true,
+      "category": "runtime",
+      "description": "补齐32位老工具与插件必备运行库，防止机房老环境闪退"
+    },
+    {
+      "id": "dotnet8_desktop",
+      "name": ".NET 8 Desktop Runtime (x64)",
+      "enabled": true,
+      "category": "runtime",
+      "description": "补齐现代 Windows 桌面工具与 C#/WPF 应用核心运行环境"
+    },
+    {
+      "id": "webview2",
+      "name": "Microsoft Edge WebView2 运行时",
+      "enabled": true,
+      "category": "runtime",
+      "description": "修复老版机房 Win10 运行现代客户端与登录弹窗白屏问题"
+    },
+    {
+      "id": "jetbrains_mono",
+      "name": "JetBrains Mono 顶级编程字体",
+      "enabled": true,
+      "category": "font",
+      "description": "告别机房默认宋体/毛刺字体，VS Code 与终端颜值瞬间拉满"
+    },
+    {
+      "id": "7zip",
+      "name": "7-Zip (64位)",
+      "enabled": true,
+      "category": "utility",
+      "description": "极致轻量高速解压缩工具 + 自动加入系统 PATH"
+    },
+    {
+      "id": "git",
+      "name": "Git for Windows",
+      "enabled": true,
+      "category": "dev",
+      "description": "版本控制神器 + 自动配置中文不乱码、长路径与极客别名"
+    },
+    {
+      "id": "everything",
+      "name": "Everything (64位)",
+      "enabled": true,
+      "category": "utility",
+      "description": "毫秒级全盘文件名实时搜索 + 后台实时索引"
+    },
+    {
+      "id": "snipaste",
+      "name": "Snipaste (便携免装版)",
+      "enabled": true,
+      "category": "utility",
+      "description": "截图贴图神器 (F1截图 / F3贴图)，实训写报告必备"
+    },
+    {
+      "id": "trafficmonitor",
+      "name": "TrafficMonitor 任务栏监控",
+      "enabled": true,
+      "category": "utility",
+      "description": "任务栏实时显示网速、CPU、内存占用，极客氛围直接拉满"
+    },
+    {
+      "id": "vscode",
+      "name": "Visual Studio Code",
+      "enabled": true,
+      "category": "dev",
+      "description": "主力代码编辑器 + 右键菜单 + JetBrains Mono 暗黑满配"
+    }
+  ],
+  "vscodeExtensions": [
+    {
+      "id": "MS-CEINTL.vscode-language-pack-zh-hans",
+      "name": "简体中文语言包",
+      "enabled": true
+    },
+    {
+      "id": "zhuangtongfa.material-theme",
+      "name": "One Dark Pro 顶级暗黑主题",
+      "enabled": true
+    },
+    {
+      "id": "PKief.material-icon-theme",
+      "name": "Material Icon 文件图标主题",
+      "enabled": true
+    },
+    {
+      "id": "mhutchie.git-graph",
+      "name": "Git Graph 提交历史可视化",
+      "enabled": true
+    },
+    {
+      "id": "usernamehw.errorlens",
+      "name": "Error Lens 行内报错高亮",
+      "enabled": true
+    },
+    {
+      "id": "esbenp.prettier-vscode",
+      "name": "Prettier 代码格式化",
+      "enabled": true
+    },
+    {
+      "id": "formulahendry.code-runner",
+      "name": "Code Runner 一键运行代码",
+      "enabled": true
+    },
+    {
+      "id": "christian-kohler.path-intellisense",
+      "name": "Path Intellisense 路径自动补全",
+      "enabled": true
+    },
+    {
+      "id": "formulahendry.auto-rename-tag",
+      "name": "Auto Rename Tag 标签联动修改",
+      "enabled": true
+    },
+    {
+      "id": "oderwat.indent-rainbow",
+      "name": "Indent Rainbow 彩虹缩进线",
+      "enabled": true
+    },
+    {
+      "id": "Gruntfuggly.todo-tree",
+      "name": "Todo Tree 代码待办高亮管理",
+      "enabled": true
+    }
+  ],
+  "systemOptimizations": {
+    "highPerformancePowerPlan": true,
+    "disableSleepAndMonitorTimeout": true,
+    "disableHibernationFreeSpace": true,
+    "ntfsFilesystemBoost": true,
+    "ssdSmartOptimization": true,
+    "disableGameDvrOverhead": true,
+    "enableLongPaths": true,
+    "pauseWindowsUpdateSession": true,
+    "reduceTelemetryAndAds": true,
+    "cleanTempFiles": true,
+    "trimWorkingSetMemory": true
+  },
+  "comfortOptimizations": {
+    "enableDarkMode": true,
+    "enableClearTypeAndFontSmooth": true,
+    "snappyVisualEffects": true,
+    "developerExplorerSettings": true,
+    "win11ClassicContextMenu": true,
+    "disableBingSearchInStart": true,
+    "disableStickyAndFilterKeys": true,
+    "disableMouseAcceleration": true,
+    "fastKeyboardRepeatRate": true,
+    "enableClipboardHistory": true,
+    "cleanTaskbarClutter": true,
+    "enableDeveloperMode": true,
+    "setupPowerShellGeekProfile": true,
+    "restartExplorerAfterTweaks": true
+  },
+  "bloatwareRules": {
+    "protectedPatterns": [
+      "Intel",
+      "NVIDIA",
+      "AMD",
+      "Realtek",
+      "7-Zip",
+      "WinRAR",
+      "Bandizip",
+      "PeaZip",
+      "NanaZip",
+      "Visual Studio",
+      "Everything",
+      "Snipaste",
+      "TrafficMonitor",
+      "Python",
+      "Node\\.js",
+      "JDK",
+      "JetBrains",
+      "VMware",
+      "VirtualBox",
+      "极域",
+      "Mythware",
+      "红蜘蛛",
+      "冰点",
+      "Deep Freeze",
+      "DFServ",
+      "影子系统",
+      "ShadowDefender",
+      "噢易",
+      "锐捷",
+      "深信服",
+      "Dr\\.COM",
+      "校园网",
+      "WeChat|微信",
+      "腾讯QQ|^QQ$",
+      "Google Chrome",
+      "Mozilla Firefox",
+      "Microsoft Edge",
+      "Adobe|Photoshop|Premiere",
+      "Visual C\\+\\+|\\.NET|WebView2|DirectX|Vulkan|OpenGL|Display Driver|Audio Driver|Network Driver|Graphics Driver|Chipset|WLAN|Bluetooth|Ethernet|Touchpad",
+      "^Microsoft",
+      "^Windows",
+      "Git for Windows",
+      "^Git$",
+      "Visual Studio Code",
+      "^Python",
+      "^Node\\.js",
+      "OpenJDK",
+      "^Java",
+      "Apache Maven",
+      "极域电子教室",
+      "红蜘蛛多媒体",
+      "Hyper-V",
+      "WPS Office",
+      "Microsoft Office"
+    ],
+    "heuristicNamePatterns": [
+      "(压缩|解压|Unzip|ZipMaster|FastZip|QuickZip)",
+      "(壁纸|Wallpaper|画报|锁屏壁纸|动态桌面|精灵壁纸)",
+      "(桌面整理|桌面助手|轻桌面|芝麻桌面|护眼宝|护眼卫士)",
+      "(看图王|极速看图|万能看图|清理大师|垃圾清理|加速球|优化大师|内存清理)",
+      "(驱动精灵|驱动人生|驱动大师|驱动总裁|DrvCeo|软件管家)",
+      "(热点资讯|今日热点|新闻弹窗|极速PDF|旋风PDF|闪电PDF|万能PDF|格式转换大师|闪豆)",
+      "(浏览器主页|网址导航|锁定主页|装机必备|传奇盒子|贪玩|快玩)"
+    ],
+    "roguePublisherPatterns": [
+      "奇虎|Qihoo|360",
+      "二三四五|2345",
+      "猎豹|Cheetah",
+      "金山毒霸|金山网络",
+      "鲁大师|LuDaShi",
+      "快压|KuaiZip",
+      "小鸟壁纸|BirdWallpaper",
+      "百助|Baizhu|软媒|驱动精灵|驱动人生|驱动总裁|瑞星"
+    ],
+    "rogueFolderPatterns": [
+      "2345Soft|2345Explorer|2345Pic|HaoZip",
+      "360Safe|360Zip|360Huabao|360Wallpaper|360se6|360Chrome",
+      "BirdWallpaper|小鸟壁纸|精灵壁纸",
+      "KuaiZip|快压",
+      "LuDaShi|ComputerZ|鲁大师",
+      "Kingsoft\\\\Power\\s*word|Power\\s*word|duba|金山毒霸",
+      "MiniNews|TodayHot|热点资讯",
+      "YuanQi|元气壁纸",
+      "FeiHuo|飞火",
+      "Baizhu|百助",
+      "DrvCeo|驱动总裁|DriverGenius|DriverLife",
+      "贪玩|传奇盒子|快玩|芝麻桌面|闪豆"
+    ],
+    "ifeoBlockExecutables": [
+      "BirdWallpaper.exe",
+      "MiniNews.exe",
+      "2345MiniPage.exe",
+      "360Huabao.exe",
+      "360DayPop.exe",
+      "KuaiZip.exe",
+      "HaoZip.exe",
+      "LuDaShiPreview.exe",
+      "SGNews.exe",
+      "SohuNews.exe",
+      "BPNews.exe",
+      "HotNews.exe",
+      "PopWnd.exe"
+    ],
+    "categories": [
+      {
+        "category": "流氓/付费伪装压缩软件",
+        "patterns": [
+          "2345好压|HaoZip",
+          "快压|KuaiZip",
+          "360压缩|360Zip",
+          "解压缩全能王",
+          "万能压缩|万能解压",
+          "极速压缩|极速解压",
+          "全能解压|全能压缩",
+          "闪电压缩|迅捷压缩",
+          "云压缩|乐压|乐压缩",
+          "解压大师|解压专家",
+          "酷压|魔压|简压缩|好易压|极压|轻压|ZipMaster",
+          "WinZip",
+          "360解压缩"
+        ]
+      },
+      {
+        "category": "弹窗壁纸与桌面整理流氓",
+        "patterns": [
+          "小鸟壁纸|BirdWallpaper|精灵壁纸",
+          "360壁纸|360画报|360桌面|360Desktop",
+          "元气壁纸|元气桌面",
+          "飞火动态壁纸|飞火壁纸",
+          "搜狗壁纸|趣壁纸|极光壁纸|美桌壁纸",
+          "布丁桌面|猎豹轻桌面|魔方桌面|小智桌面|芝麻桌面",
+          "腾讯桌面整理|火萤视频桌面"
+        ]
+      },
+      {
+        "category": "360/2345/金山全家桶与广告弹窗",
+        "patterns": [
+          "360安全卫士|360Safe",
+          "360杀毒|360SD",
+          "360软件管家|360驱动大师",
+          "360安全浏览器|360极速浏览器|360SE|360Chrome",
+          "2345安全卫士|2345加速浏览器|2345看图王|2345王牌输入法|2345好压",
+          "金山毒霸|金山卫士|毒霸网址大全|猎豹护眼|瑞星",
+          "驱动精灵|驱动人生|驱动总裁|DrvCeo|鲁大师|LuDaShi",
+          "今日热点|MiniNews|软媒魔方|爱奇艺万能联播|百助|Baizhu|锁定主页",
+          "极速PDF|旋风PDF|闪电PDF|万能PDF|极速看图|万能看图|闪豆",
+          "贪玩|传奇盒子|快玩|快看漫画|搜狐影音|暴风影音|PPTV"
+        ]
+      }
+    ],
+    "processPatterns": [
+      "BirdWallpaper",
+      "360Wallpaper",
+      "360Huabao",
+      "360DayPop",
+      "360Desk",
+      "360Zip",
+      "HaoZip",
+      "KuaiZip",
+      "2345Explorer",
+      "2345Pic",
+      "2345Safe",
+      "2345MiniPage",
+      "LuDaShi",
+      "LuDaShiPreview",
+      "ComputerZ",
+      "YuanQi",
+      "FeiHuo",
+      "MiniNews",
+      "HotNews",
+      "PopWnd",
+      "SoftMgr",
+      "DriverGenius",
+      "DriverLife",
+      "DrvCeo",
+      "Baizhu",
+      "ZipMaster",
+      "KZip",
+      "QuickZip"
+    ]
+  }
+}
