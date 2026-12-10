@@ -1,0 +1,76 @@
+# Changelog
+
+## 5.0.0
+
+大版本：本地 Web 控制台 + 单入口目录重构（静态验证通过，未在 Windows 实机验证）：
+
+- 修复流水线跳过步骤（-NoPurge/关闭 GitHub Hosts/系统修复/安全优化检查）未递增进度、备份闸门时进度补满 16/16。
+- -CoursePreset 入口镜像检测失败回退 Get-FallbackMirrorContext；新增 algo 算法竞赛预设。
+- 目录重构：根目录仅启动-LabBoost.bat/README/LICENSE（及 .github/tests），程序归 app/，快捷入口 shortcuts/，构建 tools/，文档 docs/；相对路径、便携打包、静态测试、CI 同步。
+- 新增 app/modules/WebUI.ps1 + app/web/index.html：HttpListener 仅 127.0.0.1 随机端口 + 高熵 Token，写 API 校验 Token+POST，零 CDN；亮色毛玻璃 Bento 五页（仪表盘/课程商店/下机收尾/局域网秒传2.0/进程端口雷达与还原时光机）。
+- 双击默认 Web 控制台，-Cli 进 TUI，-Auto/-Yes/-SelfDestruct 不变；Leave-Clean 支持 DryRun 预览且不删作业。
+
+## 4.4.0
+
+残留修复 + 课程预设 + 交作业打包 + 对比卡片/UI 升级（静态验证通过，未在 Windows 实机验证）：
+
+- UAC 提权参数文件路径显式加引号，用户名含空格不再截断；bat 白名单确认含 --allow-continue-without-backup/--include-system-temp（v4.3.1 已有，Gemini 误报），新增 --course-preset。
+- dev_uv/dev_openjdk21/dev_maven 哈希保持为空不编造，config 新增 componentChecksumModes 标注 official-dynamic，继续官方 .sha256/Adoptium/Apache .sha512 动态校验，取不到 fail-closed。
+- [[WARN] 双括号修复；Release ZIP 排除 .github/.gitignore/tests。
+- 课程预设 -CoursePreset cpp/java/python/web + 开发菜单 6-9，清单确认后复用现有组件。
+- 下机交作业打包器（工具箱 [13]）：记住学号姓名、排除构建目录、桌面 ZIP、U 盘同步。
+- 运行前后对比摘要（终端+HTML）、流水线进度条、Banner/菜单边框对齐与快捷键高亮、汇总回滚/重试命令、HTML 筛选+复制按钮。
+
+## 4.3.1
+
+二阶段审查修复 + UI 改造（静态验证通过，未在 Windows 实机验证）：
+
+- P0 UAC 提权：bat 不再依赖环境变量跨提权传递（提权进程不继承父进程环境），改用 %TEMP% 临时参数文件（令牌+参数两行）经 ArgumentList 传入，校验后即删；UAC 取消时清理。
+- P0 注册表备份/恢复：`reg.exe export/import` 改为 `& reg.exe` 直接调用，含空格键名（如 Internet Settings）不再被 Start-Process ArgumentList 拆碎，备份不再恒为 Partial。
+- P0 下载信任：7-Zip 官方包无签名，钉死 24.09 + 内置 SHA256（winget 清单核对），哈希清空时拒绝执行；aria2/JetBrains Mono/Snipaste（钉死 2.11.3 官方归档）/TrafficMonitor 的 componentSha256 已填入经 winget/Homebrew 官方清单核对的哈希（上游未自行发布 checksum，不编造哈希）。DevProfiles 接入校验：uv 官方 .sha256、Node 官方 SHASUMS256、JDK Adoptium .sha256.txt、Maven Apache .sha512、w64devkit 钉死 v2.12.0 内置哈希；取不到哈希 fail-closed 拒绝执行。
+- P1 bat 删除重复 -SelfDestruct；幽灵模式跳过 pause 并 cd TEMP，避免锁目录/自删竞态。
+- P1 备份闸门拆分：-Yes 不再绕过备份 fail-closed，新增独立开关 -AllowContinueWithoutBackup；交互菜单 [C]/[R]/[3] 先查备份状态。
+- P1 BloatwarePurge 改用 Core 公共非穿透遍历 Get-LabItemsUnderRoot（不跟随 junction），野文件夹先校验删除范围再杀进程。
+- P1 局域网秒传：随机 6 位 token 鉴权、只共享 LabDrop_共享目录、上传 500MB 上限+重名编号、FileStream 分块下载。
+- P2 disable8dot3 默认关闭（systemOptimizations.disable8dot3ShortNames=false，避免老教学软件 8.3 短名问题）；-JunkCleanup -Yes 非交互默认跳过系统 Temp，-IncludeSystemTemp 才包含。
+- 新增 MIT LICENSE 与 GitHub Actions CI（windows-latest，PS5.1 解析+静态测试+单文件构建解析）。
+- UI：去 Emoji，改 [OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章；ANSI VT 真彩开启失败回退 ConsoleColor；菜单分组卡片化；HTML 报告浅色 KPI 卡片+details 折叠+失败重试命令。零依赖、PS5.1 兼容。
+
+
+## 4.3.0
+
+- 修复 v4.2 审查报告 14 项阻断问题：安装目录删除范围/通配符/重解析点/共用目录校验；卸载串解释器拒绝与签名/位置校验；ZIP 组件钉版本且无配置 SHA256/内含 exe 签名+发布者时拒绝自动执行（不编造哈希）；签名校验强制发布者匹配。
+- DryRun 全局闸门：与导出/导入/恢复等写模式组合直接拒绝，字符串参数计入主模式互斥，覆盖已有文件需确认。
+- 服务备份还原白名单化（仅原 8 项，拒绝 Disabled/未知/重复，逐项清单确认，`-Yes` 不绕过）。
+- `-Auto` 打印破坏清单并确认；`-Yes` 只跳过流水线确认，MEDIUM 需 `-IncludeMedium`、高风险需 `-ConfirmHighRisk`；环境清理与选中目标绑定，无目标整段跳过。
+- 白名单优先与名称+发布者+路径联合判定，补教学/认证/VM 英文名保护，收窄浏览器劫持域名正则，HKLM 策略需确认。
+- SafeOptimize 真正接线全自动/DryRun 只检查；退出码计未执行步骤；DryRun 镜像检测改显式只读标记；优化档案导入真正生效（黄项逐项确认）。
+- 备份失败 fail-closed；备份清单与恢复哈希/机器校验、恢复前快照；网络备份机器标识与新鲜度校验。
+- BAT 修复提权双跑、路径参数、固定 Windows PowerShell 5.1、标题与新开关转发、不信任预置环境变量参数。
+- 垃圾清理改黄项，根目录白名单与 containment/reparse 防护，系统 Temp 单独确认，年龄限制 1-90 天。
+- 激活逐步校验输出、原 KMS 备份与还原入口、文案诚实化（工具无法核验授权来源）。
+- 配置完整 schema 校验与导入 diff 确认；删除死配置，SafeMode 同步禁用环境清理。
+- 全部版本号统一 v4.3.0。未在 Windows 实机验证，推 GitHub 前需在可还原机房机器实测。
+
+## 4.2.0
+
+- 新增 SafeOptimize 安全优化中心：绿/黄/红风险分级、Appx 清单与候选卸载、垃圾清理、服务计划与备份还原、优化档案导入导出、Windows/Office 激活状态检测与自备合法授权/学校 KMS 正规入口；明确排除破解激活、禁用 Defender、强卸 Edge 与 Office 强力卸载。
+- LabBoost 新增 SafeOptimize 相关开关与菜单 Z 项，README 增加安全优化章节，便携包模块清单加入 SafeOptimize。
+- config.json 版本升 4.2.0 并新增安全优化相关 settings 键。
+- 已知问题（4.3.0 已修复）：SafeOptimize 未接线流水线/DryRun、BAT 标题与开关未更新、CHANGELOG 缺 4.2 条目等，详见审查报告。
+
+## 4.1.0
+
+- 全自动流水线逐步隔离，逐项记录成功/跳过/失败/未执行及原因，失败不再阻断后续功能。
+- 新增 DryRun 只检查、运行前预检、备份/恢复、配置导入导出、诊断报告、失败重试中心、日志打包与缓存 SHA256 清单。
+- 流氓清理改为克制默认：自动仅 HIGH，MEDIUM 需确认；多轮清理后复查并输出残留清单。
+- 下载与安装增加代理/校园网认证处理、坏缓存隔离、签名/哈希/ZIP 校验与安装后复查。
+- 新增机房系统修复中心与驱动/运行库健康检查；驱动不使用第三方驱动包。
+- 校园网修复增加认证劫持、代理、Hosts、DNS 回退、网卡状态与修复前后对比。
+- 补齐 Build-Portable.ps1 与一键导出最简便携包.bat；便携包缺文件时明确失败。
+- 修复 BAT 参数传递、未知参数与退出码；统一退出码 0/2/1。
+- 增加静态测试脚本。
+
+## 4.0.0
+
+- 原始版本：流氓清理、软件/开发环境安装、网络与系统优化、工具箱与幽灵模式。

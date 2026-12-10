@@ -3,16 +3,17 @@
 import json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-required = ["LabBoost.ps1","Build-Portable.ps1","config.json","README.md","CHANGELOG.md",
-"一键启动-机房武装神器.bat","全自动一键运行.bat","幽灵模式-装完自动销毁.bat","一键导出最简便携包.bat",
-"modules/Core.ps1","modules/Reliability.ps1","modules/MirrorDetect.ps1","modules/NetworkOpt.ps1",
-"modules/SoftwareInstaller.ps1","modules/Diagnostics.ps1","modules/SystemOpt.ps1","modules/ComfortOpt.ps1",
-"modules/LabToolkit.ps1","modules/BloatwarePurge.ps1","modules/DevProfiles.ps1","modules/SystemRepair.ps1","modules/SafeOptimize.ps1",
+required = ["启动-LabBoost.bat","README.md","LICENSE","docs/CHANGELOG.md","tools/Build-Portable.ps1",
+"shortcuts/全自动一键运行.bat","shortcuts/幽灵模式-装完自动销毁.bat","shortcuts/一键导出最简便携包.bat",
+"app/LabBoost.ps1","app/config.json","app/web/index.html",
+"app/modules/Core.ps1","app/modules/Reliability.ps1","app/modules/MirrorDetect.ps1","app/modules/NetworkOpt.ps1",
+"app/modules/SoftwareInstaller.ps1","app/modules/Diagnostics.ps1","app/modules/SystemOpt.ps1","app/modules/ComfortOpt.ps1",
+"app/modules/LabToolkit.ps1","app/modules/BloatwarePurge.ps1","app/modules/DevProfiles.ps1","app/modules/SystemRepair.ps1","app/modules/SafeOptimize.ps1","app/modules/WebUI.ps1",
 "tests/Test-LabBoostStatic.ps1","tests/static_validation.py","LICENSE",".github/workflows/ci.yml"]
 missing=[x for x in required if not (root/x).is_file()]
 if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
-config=json.loads((root/"config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"]=="4.4.0"
+config=json.loads((root/"app/config.json").read_text(encoding="utf-8"))
+assert config["meta"]["version"]=="5.0.0"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -31,7 +32,7 @@ for path in root.rglob("*.ps1"):
 all_ps = "\n".join(p.read_bytes().decode("utf-8-sig") for p in root.rglob("*.ps1"))
 for forbidden in ["DisableAntiSpyware", "Set-MpPreference -Disable", "dControl", "kms.03k.org", "kms8.msguides.com", "HEU_KMS", "KMSpico"]:
     assert forbidden.lower() not in all_ps.lower(), f"发现被排除功能痕迹：{forbidden}"
-safe = (root/"modules/SafeOptimize.ps1").read_bytes().decode("utf-8-sig")
+safe = (root/"app/modules/SafeOptimize.ps1").read_bytes().decode("utf-8-sig")
 for needle in ["Get-LabOptimizationCatalog", "Invoke-LabJunkCleanup", "Get-LabAppxInventory",
                "Get-LabServiceOptimizationPlan", "Get-LabActivationStatus", "Invoke-LabOfficialActivation",
                "ZyperWinOptimize", "未复制其代码", "不内置任何密钥"]:
@@ -40,22 +41,22 @@ assert config["settings"]["appxCleanupRequireConfirm"] is True
 assert config["settings"]["serviceOptimizationRequireConfirm"] is True
 
 # v4.3 阻断修复静态断言（接线/闸门/白名单/信任锚存在性，不替代实机测试）
-main = (root/"LabBoost.ps1").read_bytes().decode("utf-8-sig")
+main = (root/"app/LabBoost.ps1").read_bytes().decode("utf-8-sig")
 for needle in ["-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与",
                "Invoke-LabSafeOptimizeCheck", "enableSafeOptimizeCheckInPipeline",
                "activationCheckInDryRun", "Confirm-FullPipeline"]:
     assert needle in main, f"主脚本缺少阻断修复接线：{needle}"
-bloat = (root/"modules/BloatwarePurge.ps1").read_bytes().decode("utf-8-sig")
+bloat = (root/"app/modules/BloatwarePurge.ps1").read_bytes().decode("utf-8-sig")
 for needle in ["Test-LabSafeDeleteDirectory", "Get-LabSharedInstallLocationOwners",
                "拒绝执行解释器", "strongProtectedPatterns", "Remove-Item -LiteralPath $target"]:
     assert needle in bloat, f"BloatwarePurge 缺少：{needle}"
 assert "nav\\." not in bloat.split("BrowserHijackDomainPattern")[1].splitlines()[0], "劫持正则仍含 nav. 通用子串"
-core = (root/"modules/Core.ps1").read_bytes().decode("utf-8-sig")
+core = (root/"app/modules/Core.ps1").read_bytes().decode("utf-8-sig")
 assert "ExpectedPublisherPatterns" in core and "签名发布者不匹配" in core
-soft = (root/"modules/SoftwareInstaller.ps1").read_bytes().decode("utf-8-sig")
+soft = (root/"app/modules/SoftwareInstaller.ps1").read_bytes().decode("utf-8-sig")
 for needle in ["Test-LabZipComponentTrust", "componentSha256", "Get-LabExpectedPublishers"]:
     assert needle in soft, f"SoftwareInstaller 缺少：{needle}"
-rel = (root/"modules/Reliability.ps1").read_bytes().decode("utf-8-sig")
+rel = (root/"app/modules/Reliability.ps1").read_bytes().decode("utf-8-sig")
 for needle in ["backup_manifest.json", "Get-LabConfigDiff", "notExecuted", "[switch]$ReadOnly"]:
     assert needle in rel, f"Reliability 缺少：{needle}"
 assert 'Risk="黄"; Default=$false; Reversible="不可恢复' in safe, "垃圾清理未改黄项"
@@ -70,26 +71,37 @@ assert config["systemOptimizations"]["disable8dot3ShortNames"] is False
 assert "AllowContinueWithoutBackup" in main and "Test-LabBackupGate" in main and "IncludeSystemTemp" in main
 assert "Get-LabItemsUnderRoot" in core and "Write-LabBadge" in core and "[OK]" in core
 assert not any("Get-ChildItem" in _l and "-Recurse" in _l for _l in bloat.splitlines()), "BloatwarePurge 仍有穿透遍历"
-toolkit = (root/"modules/LabToolkit.ps1").read_bytes().decode("utf-8-sig")
+toolkit = (root/"app/modules/LabToolkit.ps1").read_bytes().decode("utf-8-sig")
 assert "token" in toolkit and "LabDrop_共享目录" in toolkit and "ReadAllBytes" not in toolkit
 assert "& reg.exe export" in rel and "& reg.exe import" in rel
-dev = (root/"modules/DevProfiles.ps1").read_bytes().decode("utf-8-sig")
+dev = (root/"app/modules/DevProfiles.ps1").read_bytes().decode("utf-8-sig")
 assert "Get-LabDevExpectedSha256" in dev and "SHASUMS256" in dev and ".sha512" in dev
 import re as _re
 assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
-bat = (root/"一键启动-机房武装神器.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v4.4.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+bat = (root/"启动-LabBoost.bat").read_bytes().decode("utf-8")
+assert "title LabBoost v5.0.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
 assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
-changelog = (root/"CHANGELOG.md").read_text(encoding="utf-8")
-assert "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
+changelog = (root/"docs/CHANGELOG.md").read_text(encoding="utf-8")
+assert "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
 readme = (root/"README.md").read_text(encoding="utf-8")
-assert "v4.4.0" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
+assert "v5.0.0" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
 # v4.4.0 断言
 assert "CoursePreset" in main and "Invoke-LabCoursePreset" in dev and "coursePresets" in config
 assert "Invoke-LabHomeworkPackager" in toolkit and "[[WARN]" not in toolkit
 assert "Write-LabProgressBar" in core and "Get-LabRunSnapshot" in core
 assert "data-status" in rel and "navigator.clipboard" in rel
 assert "--course-preset" in bat and "--allow-continue-without-backup" in bat and "--include-system-temp" in bat
+# v5.0.0 断言
+assert "Invoke-PipelineSkip" in main and "Start-LabWebUI" in main and '"algo"' in main
+assert any("if($CoursePreset)" in ln and "Get-FallbackMirrorContext" in ln for ln in main.splitlines())
+webui = (root/"app/modules/WebUI.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["127.0.0.1", "X-LabBoost-Token", "HttpListener", "Invoke-LabLeaveClean", "Start-LabLanDrop", "LabDrop_共享目录"]:
+    assert needle in webui, f"WebUI 缺少：{needle}"
+assert "0.0.0.0" not in webui.split("Start-LabWebUI")[1], "Web 控制台不得监听全网卡"
+html = (root/"app/web/index.html").read_text(encoding="utf-8")
+assert "#F4F7FB" in html and "backdrop-filter" in html and "X-LabBoost-Token" in html
+assert "http://" not in html.replace("http://127.0.0.1", "") and "https://" not in html, "前端不得引用外部资源"
+assert "--cli" in bat and "app\\LabBoost.ps1" in bat
 print("LabBoost Python 静态验证通过")
