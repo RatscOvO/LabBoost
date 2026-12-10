@@ -65,7 +65,7 @@ function Export-LabOptimizationProfile {
     $selected = @($SelectedIds | Where-Object { $valid -contains $_ } | Select-Object -Unique)
     $profile = [ordered]@{
         format = "LabBoostOptimizationProfile"
-        version = "5.1.0"
+        version = "5.2.0"
         exportedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         selectedIds = $selected
         note = "仅保存优化项选择，不含任何密钥或激活服务器信息。"
@@ -555,7 +555,7 @@ function Save-LabActivationBackup {
     $status = Get-LabActivationStatus
     $backup = [ordered]@{
         format = "LabBoostActivationBackup"
-        version = "5.1.0"
+        version = "5.2.0"
         createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         computerName = $env:COMPUTERNAME
         target = if ($IsOffice) { "Office" } else { "Windows" }

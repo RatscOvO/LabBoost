@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LabBoost v5.1.0 本地控制台</title>
+<title>LabBoost v5.2.0 本地控制台</title>
 <style>
 :root{
   --blue:#2563EB; --blue-dark:#1D4ED8; --green:#10B981; --amber:#F59E0B; --red:#EF4444;
@@ -289,6 +289,93 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
  background:rgba(255,255,255,.9);color:var(--ink);font:inherit;resize:vertical}
 .text-item{background:rgba(37,99,235,.07);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;word-break:break-all;font-size:13.5px}
 .text-item small{display:block;color:var(--muted);margin-top:5px}
+
+/* ===== v5.2 Hero / 骨架屏 / 面积图 / 网络 / 场景 / 环境 / 队列 ===== */
+.hero{position:relative;overflow:hidden;border-radius:24px;padding:24px 26px;margin-bottom:14px;
+ background:linear-gradient(125deg,rgba(37,99,235,.20),rgba(56,189,248,.13) 45%,rgba(16,185,129,.16)),var(--card);
+ border:1px solid rgba(255,255,255,.85);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(148,163,184,.18),var(--shadow)}
+.hero::after{content:"";position:absolute;width:340px;height:340px;border-radius:50%;right:-110px;top:-170px;
+ background:radial-gradient(circle,rgba(56,189,248,.35),transparent 68%);pointer-events:none}
+.hero-main{display:flex;align-items:center;gap:20px;flex-wrap:wrap;position:relative;z-index:1}
+.orb{width:74px;height:74px;border-radius:50%;flex:none;position:relative;
+ background:radial-gradient(circle at 32% 28%,#fff 0%,#A7F3D0 26%,#10B981 62%,#047857 100%);
+ box-shadow:0 0 0 8px rgba(16,185,129,.14),0 14px 34px rgba(16,185,129,.38),inset 0 -8px 18px rgba(0,0,0,.16);
+ animation:breathe 2.6s ease-in-out infinite}
+.orb.warn{background:radial-gradient(circle at 32% 28%,#fff 0%,#FDE68A 26%,#F59E0B 62%,#B45309 100%);
+ box-shadow:0 0 0 8px rgba(245,158,11,.16),0 14px 34px rgba(245,158,11,.38),inset 0 -8px 18px rgba(0,0,0,.16)}
+.orb.bad{background:radial-gradient(circle at 32% 28%,#fff 0%,#FECACA 26%,#EF4444 62%,#B91C1C 100%);
+ box-shadow:0 0 0 8px rgba(239,68,68,.15),0 14px 34px rgba(239,68,68,.36),inset 0 -8px 18px rgba(0,0,0,.16)}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+.hero h2{font-size:24px;margin:0 0 5px;letter-spacing:.3px}
+.hero .hero-sub{color:var(--muted);font-size:13.5px;line-height:1.65;max-width:560px}
+.hero-caps{display:flex;gap:9px;flex-wrap:wrap;margin-top:18px;position:relative;z-index:1}
+.hero-cap{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;font-size:13px;
+ background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.9);backdrop-filter:blur(14px);
+ box-shadow:inset 0 1px 0 #fff;font-variant-numeric:tabular-nums}
+html[data-theme="night"] .hero-cap{background:rgba(30,41,59,.66);border-color:rgba(255,255,255,.18)}
+.hero-cap b{font-size:14.5px}.hero-cap span{color:var(--muted)}
+.hero-arm{margin-left:auto;padding:16px 30px;font-size:16.5px;border-radius:16px;position:relative;z-index:1}
+.skeleton{border-radius:20px;padding:20px;margin-bottom:14px;background:var(--card);border:1px solid var(--line);
+ backdrop-filter:blur(16px);box-shadow:var(--shadow)}
+.skeleton.hide{display:none}
+.sk{border-radius:12px;background:linear-gradient(100deg,rgba(148,163,184,.20) 40%,rgba(255,255,255,.75) 50%,rgba(148,163,184,.20) 60%);
+ background-size:220% 100%;animation:shimmer 1.25s linear infinite}
+@keyframes shimmer{from{background-position:180% 0}to{background-position:-40% 0}}
+.sk-row{display:grid;grid-template-columns:74px 1fr 180px;gap:18px;align-items:center}
+.sk-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px}
+.empty-state{text-align:center;color:var(--muted);font-size:13.5px;padding:22px 10px;line-height:1.7}
+.empty-state svg{width:58px;height:58px;margin:0 auto 8px;display:block;opacity:.85}
+.chart-wrap{position:relative}
+.chart-wrap svg{width:100%;height:220px;display:block}
+.chart-tip{position:absolute;pointer-events:none;display:none;z-index:3;background:rgba(15,23,42,.90);color:#E2E8F0;
+ border-radius:11px;padding:8px 11px;font-size:12.5px;line-height:1.6;white-space:nowrap;transform:translate(-50%,-112%);
+ box-shadow:0 10px 26px rgba(15,23,42,.30);font-variant-numeric:tabular-nums}
+.chart-legend{display:flex;gap:16px;font-size:12.5px;color:var(--muted);margin-top:6px}
+.chart-legend i{display:inline-block;width:18px;height:4px;border-radius:99px;vertical-align:middle;margin-right:6px}
+.light{width:11px;height:11px;border-radius:50%;flex:none;display:inline-block}
+.light.green{background:var(--green);box-shadow:0 0 0 4px rgba(16,185,129,.16)}
+.light.yellow{background:var(--amber);box-shadow:0 0 0 4px rgba(245,158,11,.18)}
+.light.red{background:var(--red);box-shadow:0 0 0 4px rgba(239,68,68,.16)}
+.light.gray{background:#94A3B8;box-shadow:0 0 0 4px rgba(148,163,184,.18)}
+.net-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+.mirror-light-row{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid rgba(148,163,184,.16);font-size:13.5px}
+.mirror-light-row:last-child{border-bottom:0}
+.mirror-light-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg{display:inline-flex;background:rgba(148,163,184,.18);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;padding:7px 16px;border-radius:999px;font-size:13.5px;color:var(--muted);
+ transition:all .4s var(--spring)}
+.seg button.active{background:linear-gradient(135deg,var(--blue),#3B82F6);color:#fff;font-weight:600;
+ box-shadow:0 5px 14px rgba(37,99,235,.32)}
+.kv{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px dashed rgba(148,163,184,.22);font-size:13.5px}
+.kv:last-child{border-bottom:0}.kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-all}
+.scenario-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.scenario{border:1px solid var(--line);border-radius:16px;padding:17px;background:rgba(255,255,255,.45);
+ backdrop-filter:blur(12px);transition:all .4s var(--spring)}
+html[data-theme="night"] .scenario{background:rgba(30,41,59,.5)}
+.scenario:hover{transform:translateY(-2px);border-color:rgba(37,99,235,.45)}
+.scenario h3{margin:0 0 6px;font-size:16px}
+.scenario p{color:var(--muted);font-size:13px;line-height:1.65;margin:0 0 12px;min-height:42px}
+.scenario .changes{display:none;margin:12px 0 0;padding:11px 13px;border-radius:12px;background:rgba(37,99,235,.07);
+ font-size:13px;line-height:1.75}
+.scenario .changes.show{display:block}
+.scenario .changes ul{margin:0;padding-left:17px}
+.env-grid{display:flex;flex-wrap:wrap;gap:10px}
+.env-badge{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;font-size:13.5px;
+ border:1px solid var(--line);background:rgba(255,255,255,.55);backdrop-filter:blur(12px)}
+html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
+.env-badge .ver{color:var(--muted);font-variant-numeric:tabular-nums}
+.queue-item{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid rgba(148,163,184,.18);font-size:13.5px}
+.queue-item:last-child{border-bottom:0}
+.queue-item .qname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upload-main{flex:1;min-width:0}
+.upload-bar{height:7px;border-radius:99px;background:rgba(148,163,184,.24);overflow:hidden;margin-top:6px}
+.upload-bar>i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--blue),#38BDF8);transition:width .25s ease}
+.upload-bar>i.done{background:linear-gradient(90deg,var(--green),#34D399)}
+.upload-bar>i.fail{background:linear-gradient(90deg,var(--red),#F87171)}
+.upload-meta{color:var(--muted);font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums}
+@media (max-width:1020px){.scenario-grid{grid-template-columns:1fr}.net-grid{grid-template-columns:1fr}.sk-grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:560px){.hero{padding:19px}.hero-arm{margin-left:0;width:100%}.sk-row{grid-template-columns:56px 1fr}.sk-row .sk:last-child{display:none}}
 </style>
 </head>
 <body>
@@ -338,6 +425,31 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
     <main>
       <!-- ============ 1 仪表盘 ============ -->
       <section class="page active" id="page-dashboard">
+        <div class="skeleton" id="skeleton" aria-label="正在加载">
+          <div class="sk-row"><div class="sk" style="width:74px;height:74px;border-radius:50%"></div>
+            <div><div class="sk" style="height:26px;width:55%"></div><div class="sk" style="height:15px;width:82%;margin-top:10px"></div></div>
+            <div class="sk" style="height:52px;border-radius:16px"></div></div>
+          <div class="sk-grid"><div class="sk" style="height:64px"></div><div class="sk" style="height:64px"></div>
+            <div class="sk" style="height:64px"></div><div class="sk" style="height:64px"></div></div>
+        </div>
+        <div class="hero">
+          <div class="hero-main">
+            <div class="orb" id="heroOrb" aria-hidden="true"></div>
+            <div>
+              <h2 id="heroTitle">机房状态检测中…</h2>
+              <div class="hero-sub" id="heroSub">正在读取本机 CPU、内存、磁盘、网络与安全评分，稍等片刻。</div>
+            </div>
+            <button type="button" class="btn primary hero-arm" id="btnHeroArm">一键武装</button>
+          </div>
+          <div class="hero-caps">
+            <span class="hero-cap"><span>CPU</span><b id="heroCpu">—</b></span>
+            <span class="hero-cap"><span>内存</span><b id="heroMem">—</b></span>
+            <span class="hero-cap"><span>磁盘可用</span><b id="heroDisk">—</b></span>
+            <span class="hero-cap"><span>网络</span><b id="heroNet">—</b></span>
+            <span class="hero-cap"><span>安全分</span><b id="heroSafety">—</b></span>
+          </div>
+        </div>
+
         <div class="grid g-dash">
           <div class="card span2">
             <h2>安全评分</h2>
@@ -388,10 +500,44 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
             <div class="bar"><i id="netBar" class="good"></i></div>
           </div>
 
+
+          <div class="card span2">
+            <h2>实时监控</h2>
+            <p class="desc">CPU 与内存占用走势（随状态轮询累积，悬浮查看时间与数值）。</p>
+            <div class="chart-wrap" id="chartWrap">
+              <svg id="monitorChart" viewBox="0 0 640 220" preserveAspectRatio="none" role="img" aria-label="CPU 与内存实时面积图"></svg>
+              <div class="chart-tip" id="chartTip"></div>
+            </div>
+            <div class="chart-legend"><span><i style="background:#2563EB"></i>CPU %</span>
+              <span><i style="background:#10B981"></i>内存 %</span><span id="chartHint">等待采样点…</span></div>
+          </div>
+
+          <div class="card span2">
+            <h2>网络链路与下载状态
+              <button type="button" class="btn small" id="btnNetworkRefresh" style="margin-left:auto">刷新</button>
+            </h2>
+            <p class="desc">镜像延迟与熔断、代理状态与当前下载源一目了然。</p>
+            <div id="networkBox"><div class="empty">正在加载网络状态…</div></div>
+            <div class="result-box" id="networkResult"></div>
+          </div>
+
+          <div class="card span4">
+            <h2>场景预设
+              <span style="margin-left:auto" class="btn-row">
+                <button type="button" class="btn small" id="btnScenarioImport">导入预设</button>
+                <button type="button" class="btn small" id="btnScenariosRefresh">刷新</button>
+              </span>
+            </h2>
+            <p class="desc">一键套用整套环境配置：先预览将发生的变更，再确认应用；预设可导出为 .labpreset.json 分享、也可导入他人预设。</p>
+            <input type="file" id="scenarioFile" accept=".json,.labpreset.json,application/json" hidden>
+            <div id="scenarioBox"><div class="empty">正在加载场景预设…</div></div>
+            <div class="result-box" id="scenarioResult"></div>
+          </div>
+
           <div class="card span2">
             <h2>武装前后对比</h2>
             <p class="desc">执行一键武装后，这里会显示关键指标的变化。</p>
-            <div id="comparisonBox"><div class="empty">暂无对比数据，先运行一次一键武装。</div></div>
+            <div id="comparisonBox"></div>
           </div>
 
           <div class="card span2">
@@ -413,6 +559,14 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
             <button type="button" class="btn small" id="btnCoursesRefresh" style="margin-left:auto">重新加载</button>
           </div>
           <div class="result-box" id="courseResult"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <h2>开发环境就绪情况
+            <button type="button" class="btn small" id="btnEnvRefresh" style="margin-left:auto">重新检测</button>
+          </h2>
+          <p class="desc">本机常用工具链版本检测，绿色徽章表示已就绪可直接使用。</p>
+          <div id="envBox"><div class="empty">打开课程商店后自动检测…</div></div>
         </div>
         <div class="card" style="margin-bottom:14px">
           <h2>镜像源测速雷达</h2>
@@ -484,7 +638,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
       <section class="page" id="page-lan">
         <div class="grid g-2">
           <div class="card qr-box">
-            <h2 style="justify-content:center">局域网秒传 2.5</h2>
+            <h2 style="justify-content:center">局域网秒传 3.0</h2>
             <p class="desc">启动后，同一局域网内的手机 / 电脑扫码即可打开传输页，无需流量、无需登录。</p>
             <div id="qrArea"><div class="qr-placeholder">秒传未启动<br>点击下方「启动秒传」后<br>这里会显示二维码</div></div>
             <div class="url-line">
@@ -507,7 +661,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
               <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="拖拽或点击上传文件">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
                 <div><b>拖拽文件到这里</b>，或点击选择</div>
-                <div style="font-size:12.5px;margin-top:5px">支持多选，逐个上传并显示结果</div>
+                <div style="font-size:12.5px;margin-top:5px">支持多文件批量上传（限并发 2），逐文件显示进度百分比与速率，失败可重试</div>
               </div>
               <input type="file" id="fileInput" multiple hidden>
               <div id="uploadList" style="margin-top:8px"></div>
@@ -518,7 +672,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
                 <button type="button" class="btn small" id="btnFilesRefresh" style="margin-left:auto">刷新列表</button>
               </h2>
               <p class="desc">共享目录中的文件，点击右侧按钮即可下载到本机。</p>
-              <div id="fileList"><div class="empty">尚未加载文件列表。</div></div>
+              <div id="fileList"></div>
             </div>
 
             <div class="card" style="margin-top:14px">
@@ -543,14 +697,14 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
               <button type="button" class="btn small" id="btnProcRefresh" style="margin-left:auto">刷新</button>
             </h2>
             <p class="desc">占用较高的进程排在前面。受保护的系统进程不可查杀。</p>
-            <div class="table-scroll"><div id="processBox"><div class="empty">尚未加载进程列表。</div></div></div>
+            <div class="table-scroll"><div id="processBox"></div></div>
             <div class="result-box" id="procResult"></div>
           </div>
 
           <div class="card">
             <h2>端口占用</h2>
             <p class="desc">实训服务起不来时，先看端口是不是被别的进程占了。</p>
-            <div class="table-scroll"><div id="portBox"><div class="empty">尚未加载端口列表。</div></div></div>
+            <div class="table-scroll"><div id="portBox"></div></div>
           </div>
 
           <div class="card span2">
@@ -558,7 +712,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
               <button type="button" class="btn small" id="btnBackupRefresh" style="margin-left:auto">刷新备份</button>
             </h2>
             <p class="desc">武装 / 部署前自动留下的备份。回滚会把系统设置恢复到备份时刻，请确认后再操作。</p>
-            <div class="table-scroll"><div id="backupBox"><div class="empty">尚未加载备份列表。</div></div></div>
+            <div class="table-scroll"><div id="backupBox"></div></div>
             <div class="result-box" id="backupResult"></div>
           </div>
         </div>
@@ -566,7 +720,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
     </main>
   </div>
 
-  <div class="foot">LabBoost v5.1.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
+  <div class="foot">LabBoost v5.2.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
 </div>
 
 <!-- confirm modal -->
@@ -592,6 +746,7 @@ textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--lin
 <div id="taskDrawer" class="card">
   <h2>后台任务日志</h2>
   <p class="desc" id="taskDrawerSub">串行队列实时日志</p>
+  <div id="queueBox" style="margin-bottom:10px"></div>
   <pre class="log" id="taskLog">暂无任务日志。</pre>
 </div>
 <button type="button" id="taskCapsule" aria-label="后台任务进度">
@@ -743,7 +898,7 @@ function setBusy(btn, busy, busyText) {
 /* ================= navigation ================= */
 var pageLoaded = {};
 var pageLoaders = {
-  courses: function () { loadCourses(); },
+  courses: function () { loadCourses(); if (typeof loadEnv === "function") loadEnv(); },
   lan: function () { loadLan(); loadFiles(); },
   radar: function () { loadProcesses(); loadBackups(); }
 };
@@ -824,6 +979,7 @@ function renderStatus(s) {
   logEl.textContent = log.length ? log.join("\n") : "暂无日志。";
   if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
   renderTask(s.task);
+  if (typeof onStatusV52 === "function") onStatusV52(s);
 }
 function loadStatus() {
   if (statusInflight) return Promise.resolve();
@@ -832,9 +988,11 @@ function loadStatus() {
     statusFailCount = 0;
     $("banner").classList.remove("show");
     if (s && s.ok === false) throw new Error(s.message || "状态接口返回失败");
+    hideSkeleton();
     renderStatus(s || {});
   }).catch(function (err) {
     statusFailCount++;
+    hideSkeleton();
     var b = $("banner");
     b.textContent = "连不上 LabBoost 后端（" + err.message + "）。请确认 LabBoost 正在本机运行、地址中的 token 未过期；页面会继续自动重试。";
     b.classList.add("show");
@@ -881,7 +1039,7 @@ function updateDeployHint() {
 function renderCourses() {
   var grid = $("courseGrid");
   if (!coursesData.length) {
-    grid.innerHTML = '<div class="card"><div class="empty">后端未返回任何课程。</div></div>';
+    grid.innerHTML = '<div class="card">' + emptyState("后端未返回任何课程。") + '</div>';
     updateDeployHint();
     return;
   }
@@ -1079,54 +1237,90 @@ $("btnCopyUrl").addEventListener("click", function () {
   } else fallback();
 });
 
-/* ---- upload (raw body + X-File-Name) ---- */
-function uploadOne(file) {
-  var row = document.createElement("div");
+/* ---- upload 3.0: XHR progress + rate, concurrency 2, retry ---- */
+function uploadOne(file, existingRow) {
+  var row = existingRow || document.createElement("div");
   row.className = "upload-item";
-  row.innerHTML = '<span class="name"></span><span class="badge blue">上传中…</span>';
+  row.innerHTML = '<div class="upload-main"><div class="name"></div>' +
+    '<div class="upload-bar"><i></i></div><div class="upload-meta">等待上传…</div></div>' +
+    '<span class="badge blue">排队中</span>' +
+    '<button type="button" class="btn small" data-retry style="display:none">重试</button>';
   row.querySelector(".name").textContent = file.name + "（" + fmtSize(file.size) + "）";
-  $("uploadList").prepend(row);
-  var badge = row.querySelector(".badge");
-  return api("/api/lan/upload?token=" + encodeURIComponent(TOKEN), {
-    method: "POST",
-    headers: { "X-File-Name": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" },
-    body: file
-  }).then(function (res) {
-    if (res && res.implemented === false) {
-      badge.className = "badge amber"; badge.textContent = "后端未实现";
-      toast("warn", file.name + " 上传未完成：" + (res.message || "后端尚未实现上传"));
-      return false;
-    }
-    if (!res || res.ok !== true) {
+  if (!existingRow) $("uploadList").prepend(row);
+  var badge = row.querySelector(".badge"), bar = row.querySelector(".upload-bar > i"),
+      meta = row.querySelector(".upload-meta"), retryBtn = row.querySelector("[data-retry]");
+  retryBtn.addEventListener("click", function () {
+    retryBtn.style.display = "none";
+    uploadOne(file, row).then(function (ok) { if (ok) loadFiles(); });
+  });
+  return new Promise(function (resolve) {
+    var xhr = new XMLHttpRequest();
+    var lastLoaded = 0, lastTime = Date.now(), rate = 0, settled = false;
+    function fail(msg) {
+      if (settled) return; settled = true;
       badge.className = "badge red"; badge.textContent = "失败";
-      toast("err", file.name + " 上传失败：" + ((res && res.message) || "后端未返回 ok"));
-      return false;
+      bar.className = "fail"; meta.textContent = msg + "，可点击右侧重试";
+      retryBtn.style.display = "";
+      toast("err", file.name + " 上传失败：" + msg + "（可点重试）");
+      resolve(false);
     }
-    badge.className = "badge green"; badge.textContent = "已上传";
-    return true;
-  }).catch(function (err) {
-    badge.className = "badge red"; badge.textContent = "失败";
-    toast("err", file.name + " 上传失败：" + err.message);
-    return false;
+    xhr.open("POST", "/api/lan/upload?token=" + encodeURIComponent(TOKEN), true);
+    xhr.setRequestHeader("X-LabBoost-Token", TOKEN);
+    xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (xhr.upload) xhr.upload.addEventListener("progress", function (e) {
+      if (!e.lengthComputable) { meta.textContent = "已上传 " + fmtSize(e.loaded) + "…"; return; }
+      var now = Date.now(), dt = (now - lastTime) / 1000;
+      if (dt >= 0.25) {
+        var inst = (e.loaded - lastLoaded) / dt / 1048576;
+        rate = rate ? rate * 0.6 + inst * 0.4 : inst;
+        lastLoaded = e.loaded; lastTime = now;
+      }
+      var pct = file.size ? Math.min(100, e.loaded / file.size * 100) : 100;
+      bar.style.width = pct.toFixed(1) + "%";
+      badge.textContent = pct.toFixed(0) + "%";
+      meta.textContent = pct.toFixed(1) + "% · " + fmtSize(e.loaded) + " / " + fmtSize(file.size) +
+        " · " + rate.toFixed(2) + " MB/s";
+    });
+    xhr.addEventListener("load", function () {
+      var res = null;
+      try { res = JSON.parse(xhr.responseText || "null"); } catch (e) { res = null; }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        fail((res && res.message) || ("请求失败（状态码 " + xhr.status + "）")); return;
+      }
+      if (res && res.implemented === false) { fail(res.message || "后端尚未实现上传"); return; }
+      if (!res || res.ok !== true) { fail((res && res.message) || "后端未返回 ok"); return; }
+      if (settled) return; settled = true;
+      bar.style.width = "100%"; bar.className = "done";
+      badge.className = "badge green"; badge.textContent = "已上传";
+      meta.textContent = "100% · " + fmtSize(file.size) + (rate ? " · 平均约 " + rate.toFixed(2) + " MB/s" : "");
+      resolve(true);
+    });
+    xhr.addEventListener("error", function () { fail("网络错误，连接中断"); });
+    xhr.addEventListener("abort", function () { fail("上传已中断"); });
+    badge.textContent = "上传中…";
+    xhr.send(file);
   });
 }
 function uploadFiles(fileList) {
   var files = Array.prototype.slice.call(fileList || []);
   if (!files.length) return;
   confirmDialog("确认上传文件",
-    "将上传 " + files.length + " 个文件到共享目录：\n" +
+    "将上传 " + files.length + " 个文件到共享目录（限并发 2，逐文件显示进度与速率）：\n" +
     files.map(function (f) { return "· " + f.name + "（" + fmtSize(f.size) + "）"; }).join("\n") +
     "\n\n同名文件可能被覆盖。确定上传吗？",
     "开始上传", false).then(function (yes) {
     if (!yes) return;
-    var chain = Promise.resolve(), okCount = 0;
-    files.forEach(function (f) {
-      chain = chain.then(function () { return uploadOne(f); })
-        .then(function (ok) { if (ok) okCount++; });
-    });
-    chain.then(function () {
+    var idx = 0, okCount = 0;
+    function worker() {
+      if (idx >= files.length) return Promise.resolve();
+      var f = files[idx++];
+      return uploadOne(f).then(function (ok) { if (ok) okCount++; return worker(); });
+    }
+    Promise.all([worker(), worker()]).then(function () {
       toast(okCount === files.length ? "ok" : "warn",
-        "上传结束：" + okCount + " / " + files.length + " 个成功");
+        "上传结束：" + okCount + " / " + files.length + " 个成功" +
+        (okCount < files.length ? "，失败项可点重试" : ""));
       loadFiles();
     });
   });
@@ -1153,7 +1347,7 @@ function loadFiles() {
     if (!res || res.ok === false) throw new Error((res && res.message) || "文件列表接口返回失败");
     var files = Array.isArray(res.files) ? res.files : [];
     if (!files.length) {
-      $("fileList").innerHTML = '<div class="empty">共享目录暂无文件，上传后会显示在这里。</div>';
+      $("fileList").innerHTML = emptyState("共享目录暂无文件，上传后会显示在这里。");
       return;
     }
     $("fileList").innerHTML = files.map(function (f) {
@@ -1164,7 +1358,7 @@ function loadFiles() {
         '<a class="btn small" href="' + esc(href) + '" download>下载</a></div>';
     }).join("");
   }).catch(function (err) {
-    $("fileList").innerHTML = '<div class="empty">文件列表加载失败：' + esc(err.message) + "</div>";
+    $("fileList").innerHTML = emptyState("文件列表加载失败：" + err.message);
   });
 }
 $("btnFilesRefresh").addEventListener("click", loadFiles);
@@ -1186,7 +1380,7 @@ function loadProcesses() {
             esc(p.pid) + '" data-kill-name="' + esc(p.name) + '"' + (p.protected ? " disabled" : "") +
             ">查杀</button></td></tr>";
         }).join("") + "</tbody></table>"
-      : '<div class="empty">后端未返回进程数据。</div>';
+      : emptyState("后端未返回进程数据。");
     $("portBox").innerHTML = ports.length
       ? "<table><thead><tr><th>端口</th><th>进程</th><th>PID</th><th></th></tr></thead><tbody>" +
         ports.map(function (p) {
@@ -1194,11 +1388,11 @@ function loadProcesses() {
             esc(p.pid) + '</td><td style="text-align:right"><button type="button" class="btn small danger" data-kill-port="' +
             esc(p.port) + '" data-kill-name="' + esc(p.process) + '">释放端口</button></td></tr>';
         }).join("") + "</tbody></table>"
-      : '<div class="empty">暂无端口占用数据。</div>';
+      : emptyState("暂无端口占用数据。");
     bindKillButtons();
   }).catch(function (err) {
-    $("processBox").innerHTML = '<div class="empty">进程列表加载失败：' + esc(err.message) + "</div>";
-    $("portBox").innerHTML = '<div class="empty">端口列表加载失败：' + esc(err.message) + "</div>";
+    $("processBox").innerHTML = emptyState("进程列表加载失败：" + err.message);
+    $("portBox").innerHTML = emptyState("端口列表加载失败：" + err.message);
   });
 }
 function bindKillButtons() {
@@ -1248,7 +1442,7 @@ function loadBackups() {
             esc(b.path) + '</td><td style="text-align:right"><button type="button" class="btn small danger" data-rollback="' +
             esc(b.path) + '" data-rollback-name="' + esc(b.name) + '">回滚到此备份</button></td></tr>';
         }).join("") + "</tbody></table>"
-      : '<div class="empty">暂无备份。运行一键武装 / 部署课程前会自动创建备份。</div>';
+      : emptyState("暂无备份。运行一键武装 / 部署课程前会自动创建备份。");
     document.querySelectorAll("[data-rollback]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var path = btn.dataset.rollback, name = btn.dataset.rollbackName || path;
@@ -1270,7 +1464,7 @@ function loadBackups() {
       });
     });
   }).catch(function (err) {
-    $("backupBox").innerHTML = '<div class="empty">备份列表加载失败：' + esc(err.message) + "</div>";
+    $("backupBox").innerHTML = emptyState("备份列表加载失败：" + err.message);
   });
 }
 $("btnBackupRefresh").addEventListener("click", loadBackups);
@@ -1457,7 +1651,7 @@ function renderCmdList() {
   $("cmdList").innerHTML = hits.length ? hits.map(function (c, i) {
     return '<button type="button" class="cmd-item' + (i === cmdSel ? " sel" : "") + '" data-i="' +
       cmdCommands.indexOf(c) + '"><span>' + esc(c.label) + "</span><small>" + esc(c.hint) + "</small></button>";
-  }).join("") : '<div class="empty">没有匹配的功能</div>';
+  }).join("") : emptyState("没有匹配的功能");
   $("cmdList").querySelectorAll(".cmd-item").forEach(function (el) {
     el.addEventListener("click", function () { closeCmd(); cmdCommands[Number(el.dataset.i)].run(); });
   });
@@ -1518,7 +1712,7 @@ $("btnMirrorBench").addEventListener("click", function () {
         ' <span class="badge ' + (r.reachable ? "green" : "red") + '">' + (r.reachable ? r.latencyMs + " ms" : "不可达") + "</span></span>" +
         (r.reachable ? '<button type="button" class="btn small" data-mirror="' + esc(r.id) + '">一键应用</button>' : "<span></span>") +
         '<div class="mirror-bar"><i style="width:' + w + '%"></i></div></div>';
-    }).join("") || '<div class="empty">无测速结果</div>';
+    }).join("") || emptyState("无测速结果");
     $("mirrorHint").textContent = res.message || "测速完成";
     $("mirrorBox").querySelectorAll("[data-mirror]").forEach(function (el) {
       el.addEventListener("click", function () {
@@ -1561,7 +1755,7 @@ function loadLanTexts() {
     var texts = Array.isArray(res.texts) ? res.texts : [];
     $("lanTextList").innerHTML = texts.length ? texts.map(function (x) {
       return '<div class="text-item">' + esc(x.text) + "<small>" + esc(x.time) + "</small></div>";
-    }).join("") : '<div class="empty">暂无文字，手机扫码页发送后会出现在这里。</div>';
+    }).join("") : emptyState("暂无文字，手机扫码页发送后会出现在这里。");
   }).catch(function () {});
 }
 $("btnTextRefresh").addEventListener("click", loadLanTexts);
@@ -1574,6 +1768,473 @@ $("btnTextSend").addEventListener("click", function () {
   }).catch(function (err) { toast("err", err.message); });
 });
 setInterval(function () { if ($("page-lan").classList.contains("active")) loadLanTexts(); }, 5000);
+
+/* ================= v5.2 Hero / 骨架 / 空状态 / 面积图 / 网络 / 场景 / 环境 / 队列 ================= */
+function emptyState(msg) {
+  return '<div class="empty-state"><svg viewBox="0 0 64 64" fill="none" aria-hidden="true">' +
+    '<defs><linearGradient id="esg" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient></defs>' +
+    '<rect x="8" y="14" width="48" height="36" rx="9" fill="rgba(37,99,235,.10)" stroke="url(#esg)" stroke-width="2.4"/>' +
+    '<path d="M8 38h15l4 6h10l4-6h15" stroke="url(#esg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<circle cx="32" cy="27" r="4.5" fill="rgba(16,185,129,.35)" stroke="#10B981" stroke-width="2"/></svg>' +
+    esc(msg) + "</div>";
+}
+function hideSkeleton() { var el = $("skeleton"); if (el) el.classList.add("hide"); }
+function unwrap(res) {
+  if (res && res.data && typeof res.data === "object" && !Array.isArray(res.data)) {
+    var out = {}, k;
+    for (k in res) out[k] = res[k];
+    for (k in res.data) out[k] = res.data[k];
+    return out;
+  }
+  return res || {};
+}
+function pick(o, keys) {
+  if (!o) return undefined;
+  for (var i = 0; i < keys.length; i++) if (o[keys[i]] !== undefined && o[keys[i]] !== null) return o[keys[i]];
+  return undefined;
+}
+function truthy(v) { return v === true || v === "true" || v === 1 || v === "yes"; }
+
+/* ---- Hero + history + queue hook (called from renderStatus) ---- */
+var monitorHistory = [];
+function onStatusV52(s) {
+  var net = s.network || {};
+  var score = (s.safetyScore == null || isNaN(Number(s.safetyScore))) ? null : clampPct(s.safetyScore);
+  $("heroCpu").textContent = num(s.cpuPercent) + "%";
+  $("heroMem").textContent = num(s.memoryPercent) + "%";
+  $("heroDisk").textContent = num(s.diskFreeGB, 1) + " GB";
+  $("heroNet").textContent = net.online ? (net.latencyMs != null ? num(net.latencyMs) + " ms" : "在线") : "离线";
+  $("heroSafety").textContent = score == null ? "—" : Math.round(score) + " 分";
+  var orb = $("heroOrb");
+  orb.className = "orb" + (!net.online || (score != null && score < 55) ? " bad"
+    : (score != null && score < 80) || !s.isAdmin ? " warn" : "");
+  $("heroTitle").textContent = !net.online ? "网络离线，先检查连接"
+    : score != null && score >= 80 ? "状态良好，随时开课"
+    : score != null && score >= 55 ? "基本就绪，有几项可优化" : "建议先一键武装";
+  $("heroSub").textContent = (s.isAdmin ? "管理员已提权" : "未提权，部分功能受限") + " · " +
+    (net.online ? "网络在线" + (net.latencyMs != null ? "，延迟 " + num(net.latencyMs) + " ms" : "") : "网络离线") +
+    (score == null ? "" : " · 安全评分 " + Math.round(score) + " 分") + "。点右侧按钮一键完成环境修复与网络优化。";
+  if (!isNaN(Number(s.cpuPercent)) || !isNaN(Number(s.memoryPercent))) {
+    monitorHistory.push({ t: Date.now(), cpu: clampPct(s.cpuPercent), mem: clampPct(s.memoryPercent) });
+    if (monitorHistory.length > 60) monitorHistory.shift();
+    drawMonitorChart();
+  }
+  renderQueue(s.task);
+}
+$("btnHeroArm").addEventListener("click", function () { $("btnArm").click(); });
+
+/* ---- smooth SVG area chart with hover tooltip ---- */
+function smoothPath(pts) {
+  if (pts.length < 2) return pts.length ? "M" + pts[0][0] + "," + pts[0][1] : "";
+  var d = "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(1), i;
+  for (i = 0; i < pts.length - 1; i++) {
+    var p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    var c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    var c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += " C" + c1x.toFixed(1) + "," + c1y.toFixed(1) + " " + c2x.toFixed(1) + "," + c2y.toFixed(1) +
+         " " + p2[0].toFixed(1) + "," + p2[1].toFixed(1);
+  }
+  return d;
+}
+function chartPoints(key) {
+  var n = monitorHistory.length;
+  return monitorHistory.map(function (h, i) {
+    return [n === 1 ? 320 : 8 + i * (624 / (n - 1)), 204 - clampPct(h[key]) / 100 * 188];
+  });
+}
+function drawMonitorChart() {
+  var svg = $("monitorChart");
+  if (!monitorHistory.length) {
+    svg.innerHTML = '<text x="320" y="112" text-anchor="middle" fill="#94A3B8" font-size="14">等待采样点…</text>';
+    return;
+  }
+  function area(key, id, c1, c2) {
+    var pts = chartPoints(key), line = smoothPath(pts);
+    var fill = line + " L" + pts[pts.length - 1][0].toFixed(1) + ",212 L" + pts[0][0].toFixed(1) + ",212 Z";
+    return '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="' + c1 + '" stop-opacity=".42"/>' +
+      '<stop offset="1" stop-color="' + c2 + '" stop-opacity=".03"/></linearGradient></defs>' +
+      '<path d="' + fill + '" fill="url(#' + id + ')"/>' +
+      '<path d="' + line + '" fill="none" stroke="' + c1 + '" stroke-width="2.6" stroke-linecap="round"/>';
+  }
+  var grid = [0, 25, 50, 75, 100].map(function (v) {
+    var y = 204 - v / 100 * 188;
+    return '<line x1="8" x2="632" y1="' + y + '" y2="' + y + '" stroke="rgba(148,163,184,.25)" stroke-dasharray="4 5"/>' +
+      '<text x="12" y="' + (y - 4) + '" fill="#94A3B8" font-size="11">' + v + '%</text>';
+  }).join("");
+  svg.innerHTML = grid + area("mem", "gradMem", "#10B981", "#34D399") + area("cpu", "gradCpu", "#2563EB", "#38BDF8") +
+    '<line id="chartHoverLine" y1="10" y2="212" stroke="rgba(100,116,139,.55)" stroke-dasharray="3 3" style="display:none"/>' +
+    '<circle id="chartDotCpu" r="4.5" fill="#2563EB" stroke="#fff" stroke-width="2" style="display:none"/>' +
+    '<circle id="chartDotMem" r="4.5" fill="#10B981" stroke="#fff" stroke-width="2" style="display:none"/>';
+  $("chartHint").textContent = "已采样 " + monitorHistory.length + " 点 · 每 4 秒刷新";
+}
+(function () {
+  var wrap = $("chartWrap"), tip = $("chartTip");
+  wrap.addEventListener("mousemove", function (e) {
+    if (!monitorHistory.length) return;
+    var rect = wrap.getBoundingClientRect();
+    var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    var idx = Math.round(ratio * (monitorHistory.length - 1));
+    var h = monitorHistory[idx];
+    var cpuPt = chartPoints("cpu")[idx], memPt = chartPoints("mem")[idx];
+    var line = $("chartHoverLine"), dc = $("chartDotCpu"), dm = $("chartDotMem");
+    if (line) { line.setAttribute("x1", cpuPt[0]); line.setAttribute("x2", cpuPt[0]); line.style.display = ""; }
+    if (dc) { dc.setAttribute("cx", cpuPt[0]); dc.setAttribute("cy", cpuPt[1]); dc.style.display = ""; }
+    if (dm) { dm.setAttribute("cx", memPt[0]); dm.setAttribute("cy", memPt[1]); dm.style.display = ""; }
+    var d = new Date(h.t);
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    tip.innerHTML = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) +
+      "<br>CPU " + h.cpu.toFixed(0) + "% · 内存 " + h.mem.toFixed(0) + "%";
+    tip.style.display = "block";
+    tip.style.left = Math.max(56, Math.min(rect.width - 56, ratio * rect.width)) + "px";
+    tip.style.top = (Math.min(cpuPt[1], memPt[1]) / 220 * rect.height) + "px";
+  });
+  wrap.addEventListener("mouseleave", function () {
+    tip.style.display = "none";
+    ["chartHoverLine", "chartDotCpu", "chartDotMem"].forEach(function (id) {
+      var el = $(id); if (el) el.style.display = "none";
+    });
+  });
+  drawMonitorChart();
+})();
+
+/* ---- task queue list + cancel pending ---- */
+function renderQueue(task) {
+  var box = $("queueBox");
+  var queue = task && Array.isArray(task.queue) ? task.queue : [];
+  if (queue.length && (!task || task.state === "idle")) {
+    $("taskCapsule").classList.add("show");
+    $("taskMain").textContent = "队列等待 " + queue.length + " 项";
+    $("taskSub").textContent = "点击看队列与日志";
+  }
+  if (!queue.length) { box.innerHTML = ""; return; }
+  box.innerHTML = '<div style="font-weight:600;font-size:14px;margin-bottom:4px">排队列表（' + queue.length + '）</div>' +
+    queue.map(function (q, i) {
+      var st = String(pick(q, ["state", "status"]) || "pending").toLowerCase();
+      var pending = ["pending", "queued", "waiting", "queue"].indexOf(st) >= 0;
+      var label = pick(q, ["name", "title", "label", "current", "action"]) || ("任务 " + (i + 1));
+      var badge = pending ? '<span class="badge amber">排队中</span>'
+        : st === "running" ? '<span class="badge blue">执行中</span>'
+        : '<span class="badge gray">' + esc(st) + "</span>";
+      return '<div class="queue-item"><span class="qname">' + esc(label) + "</span>" + badge +
+        (pending && q.id !== undefined
+          ? '<button type="button" class="btn small danger" data-queue-cancel="' + esc(q.id) +
+            '" data-queue-name="' + esc(label) + '">取消</button>' : "") + "</div>";
+    }).join("");
+  box.querySelectorAll("[data-queue-cancel]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var raw = btn.dataset.queueCancel;
+      var id = /^-?\d+$/.test(raw) ? Number(raw) : raw;
+      confirmDialog("取消排队任务", "将取消尚未执行的排队任务「" + (btn.dataset.queueName || raw) + "」。确定取消吗？",
+        "取消任务", true).then(function (yes) {
+        if (!yes) return;
+        setBusy(btn, true, "取消中…");
+        postAction({ action: "queueCancel", id: id })
+          .then(function (res) { reportResult(null, res, "排队任务已取消"); loadStatus(); })
+          .catch(function (err) { reportError(null, err); })
+          .then(function () { setBusy(btn, false); });
+      });
+    });
+  });
+}
+
+/* ---- network link & download ---- */
+var networkFailToasted = false;
+function mirrorLight(m) {
+  var circuit = truthy(pick(m, ["circuitOpen", "breakerOpen", "fused", "circuitBreakerOpen"])) ||
+    /circuit|breaker|fused|熔断|open/i.test(String(pick(m, ["state", "status", "health"]) || ""));
+  var reachable = pick(m, ["reachable", "online", "ok"]);
+  var ms = pick(m, ["latencyMs", "latency", "ms", "pingMs"]);
+  if (circuit) return { cls: "red", text: "熔断中" };
+  if (reachable === false || ms === null || ms === undefined && /down|fail|error|unreachable/i.test(String(m.status || "")))
+    return { cls: "red", text: "不可达" };
+  if (ms !== undefined && Number(ms) > 300) return { cls: "yellow", text: num(ms) + " ms · 偏慢" };
+  if (/warn|degraded|slow/i.test(String(pick(m, ["state", "status", "health"]) || "")))
+    return { cls: "yellow", text: (ms !== undefined ? num(ms) + " ms · " : "") + "降级" };
+  return { cls: "green", text: ms !== undefined ? num(ms) + " ms" : "正常" };
+}
+function renderNetwork(raw) {
+  var d = unwrap(raw);
+  var mirrors = pick(d, ["mirrors", "mirror", "sources", "latencies"]) || [];
+  if (!Array.isArray(mirrors)) mirrors = [];
+  var proxy = pick(d, ["proxy"]) || {};
+  if (typeof proxy !== "object") proxy = { status: proxy };
+  var mode = String(pick(proxy, ["mode"]) || pick(d, ["proxyMode", "mode"]) || "auto").toLowerCase();
+  var proxyStatus = pick(proxy, ["status", "state", "note", "message"]) ||
+    (truthy(pick(proxy, ["enabled", "active"])) ? "代理已启用" : mode === "direct" ? "直连（未走代理）" : "自动检测中");
+  var proxyAddr = pick(proxy, ["address", "url", "server", "endpoint"]);
+  var deadCount = pick(proxy, ["deadCount", "dead", "staleCount"]);
+  var dl = pick(d, ["download", "downloader", "currentDownload", "downloadState"]);
+  var mirrorHtml = mirrors.length ? mirrors.map(function (m) {
+    var li = mirrorLight(m);
+    return '<div class="mirror-light-row"><span class="light ' + li.cls + '"></span>' +
+      '<span class="nm">' + esc(pick(m, ["name", "id", "host", "url"]) || "镜像源") + "</span>" +
+      '<span class="badge ' + (li.cls === "green" ? "green" : li.cls === "yellow" ? "amber" : "red") + '">' +
+      esc(li.text) + "</span></div>";
+  }).join("") : emptyState("后端未返回镜像延迟数据。");
+  var dlHtml;
+  if (!dl || typeof dl !== "object" || !Object.keys(dl).length) {
+    dlHtml = emptyState("当前无下载任务。");
+  } else {
+    var rate = pick(dl, ["rateMBps", "speedMBps", "mbps", "rate", "speed"]);
+    var resume = pick(dl, ["resumed", "resumeSupported", "supportsResume", "rangeSupported", "resume"]);
+    var retries = pick(dl, ["retries", "retryCount", "attempt", "attempts"]);
+    var verified = pick(dl, ["verified", "verifyOk", "checksumOk", "sha256Verified", "hashOk"]);
+    dlHtml =
+      '<div class="kv"><span>当前源</span><b>' + esc(pick(dl, ["currentSource", "source", "mirror", "name", "url"]) || "—") + "</b></div>" +
+      '<div class="kv"><span>速率</span><b>' + (rate === undefined ? "—" : num(rate, 2) + " MB/s") + "</b></div>" +
+      '<div class="kv"><span>断点续传</span><b>' + (resume === undefined ? "—" : truthy(resume) ? "支持 / 已续传" : "不支持") + "</b></div>" +
+      '<div class="kv"><span>重试次数</span><b>' + (retries === undefined ? "—" : esc(retries)) + "</b></div>" +
+      '<div class="kv"><span>完整性校验</span><b>' + (truthy(verified)
+        ? '<span class="badge green">校验通过</span>'
+        : verified === false ? '<span class="badge amber">未通过 / 待校验</span>' : "—") + "</b></div>" +
+      (pick(dl, ["file", "fileName", "name"]) && pick(dl, ["currentSource", "source"])
+        ? '<div class="kv"><span>文件</span><b>' + esc(pick(dl, ["file", "fileName"])) + "</b></div>" : "");
+  }
+  $("networkBox").innerHTML =
+    '<div class="net-grid"><div><div style="font-weight:600;margin-bottom:4px">镜像延迟</div>' + mirrorHtml + "</div>" +
+    "<div>" +
+    '<div class="kv"><span>代理状态</span><b>' + esc(proxyStatus) + (proxyAddr ? " · " + esc(proxyAddr) : "") + "</b></div>" +
+    (deadCount !== undefined ? '<div class="kv"><span>失效代理</span><b>' + esc(deadCount) + " 个</b></div>" : "") +
+    '<div style="margin:12px 0 6px;font-size:13px;color:var(--muted)">代理模式</div>' +
+    '<div class="seg" role="group" aria-label="代理模式">' +
+    [["auto", "自动"], ["direct", "直连"], ["proxy", "代理"]].map(function (o) {
+      return '<button type="button" data-proxy-mode="' + o[0] + '"' + (mode === o[0] ? ' class="active"' : "") + ">" + o[1] + "</button>";
+    }).join("") + "</div>" +
+    '<div class="btn-row" style="margin-top:14px">' +
+    '<button type="button" class="btn small danger" id="btnProxyCleanDead">一键清理死代理</button></div>' +
+    '<div style="font-weight:600;margin:16px 0 4px">下载状态</div>' + dlHtml +
+    "</div></div>" +
+    '<div class="btn-row" style="margin-top:16px">' +
+    '<button type="button" class="btn primary" id="btnMirrorSuiteApply">镜像全家桶一键切换</button>' +
+    '<button type="button" class="btn" id="btnMirrorSuiteRestore">还原镜像配置</button></div>';
+  $("networkBox").querySelectorAll("[data-proxy-mode]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var m = btn.dataset.proxyMode;
+      btn.disabled = true;
+      postAction({ action: "proxyMode", mode: m })
+        .then(function (res) { reportResult("networkResult", res, "代理模式已切换"); return loadNetwork(true); })
+        .catch(function (err) { reportError("networkResult", err); })
+        .then(function () { btn.disabled = false; });
+    });
+  });
+  $("btnProxyCleanDead").addEventListener("click", function () {
+    var btn = this;
+    confirmDialog("清理死代理", "将清除已失效的代理配置，避免下载一直卡在死代理上。确定清理吗？",
+      "清理死代理", true).then(function (yes) {
+      if (!yes) return;
+      setBusy(btn, true, "清理中…");
+      postAction({ action: "proxyCleanDead", confirm: true })
+        .then(function (res) { reportResult("networkResult", res, "死代理已清理"); return loadNetwork(true); })
+        .catch(function (err) { reportError("networkResult", err); })
+        .then(function () { setBusy(btn, false); });
+    });
+  });
+  [["btnMirrorSuiteApply", "mirrorSuiteApply", "镜像全家桶一键切换",
+    "将把 pip / npm / Git 等常用工具的源一次性切换到最优镜像。确定切换吗？", "一键切换"],
+   ["btnMirrorSuiteRestore", "mirrorSuiteRestore", "还原镜像配置",
+    "将把镜像配置还原为官方源 / 切换前状态。确定还原吗？", "还原"]].forEach(function (cfg) {
+    $(cfg[0]).addEventListener("click", function () {
+      var btn = this;
+      confirmDialog(cfg[2], cfg[3], cfg[4], false).then(function (yes) {
+        if (!yes) return;
+        setBusy(btn, true, "执行中…");
+        postAction({ action: cfg[1], confirm: true })
+          .then(function (res) { reportResult("networkResult", res, "镜像操作完成"); return loadNetwork(true); })
+          .catch(function (err) { reportError("networkResult", err); })
+          .then(function () { setBusy(btn, false); });
+      });
+    });
+  });
+}
+function loadNetwork(quiet) {
+  return api("/api/network").then(function (res) {
+    if (!res || res.ok === false) throw new Error((res && res.message) || "网络状态接口返回失败");
+    networkFailToasted = false;
+    renderNetwork(res);
+  }).catch(function (err) {
+    $("networkBox").innerHTML = emptyState("网络状态加载失败：" + err.message);
+    if (!quiet || !networkFailToasted) toast("err", "网络状态加载失败：" + err.message);
+    networkFailToasted = true;
+  });
+}
+$("btnNetworkRefresh").addEventListener("click", function () { hideResult("networkResult"); loadNetwork(); });
+setInterval(function () {
+  if ($("page-dashboard").classList.contains("active")) loadNetwork(true);
+}, 8000);
+
+/* ---- scenario presets ---- */
+var scenariosData = [];
+function scenarioChangesHtml(sc) {
+  var changes = pick(sc, ["changes", "preview", "diff", "items"]) || [];
+  if (!Array.isArray(changes) || !changes.length) return "<div>后端未提供变更预览。</div>";
+  return "<ul>" + changes.map(function (c) {
+    if (typeof c === "string") return "<li>" + esc(c) + "</li>";
+    var label = pick(c, ["label", "name", "action", "key", "title"]) || "变更";
+    var detail = pick(c, ["detail", "description", "value", "to", "target"]);
+    var from = pick(c, ["from", "before"]);
+    return "<li><b>" + esc(label) + "</b>" +
+      (from !== undefined ? "：" + esc(from) + " → " + esc(detail) : detail !== undefined ? "：" + esc(detail) : "") + "</li>";
+  }).join("") + "</ul>";
+}
+function renderScenarios() {
+  var box = $("scenarioBox");
+  if (!scenariosData.length) { box.innerHTML = emptyState("后端未返回任何场景预设。"); return; }
+  box.innerHTML = '<div class="scenario-grid">' + scenariosData.map(function (sc, i) {
+    return '<div class="scenario"><h3>' + esc(pick(sc, ["name", "title", "id"]) || ("预设 " + (i + 1))) + "</h3>" +
+      "<p>" + esc(pick(sc, ["description", "desc", "note"]) || "") + "</p>" +
+      '<div class="btn-row"><button type="button" class="btn small" data-sc-preview="' + i + '">预览变更</button>' +
+      '<button type="button" class="btn small primary" data-sc-apply="' + i + '">应用</button>' +
+      '<button type="button" class="btn small" data-sc-export="' + i + '">导出</button></div>' +
+      '<div class="changes" id="scChanges' + i + '">' + scenarioChangesHtml(sc) + "</div></div>";
+  }).join("") + "</div>";
+  box.querySelectorAll("[data-sc-preview]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      $("scChanges" + btn.dataset.scPreview).classList.toggle("show");
+    });
+  });
+  box.querySelectorAll("[data-sc-apply]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var sc = scenariosData[Number(btn.dataset.scApply)];
+      var name = pick(sc, ["name", "title", "id"]);
+      confirmDialog("应用场景预设", "将应用预设「" + name + "」，变更如下：\n" +
+        (Array.isArray(sc.changes) ? sc.changes.map(function (c) {
+          return "· " + (typeof c === "string" ? c : (pick(c, ["label", "name", "action", "key"]) || "变更"));
+        }).join("\n") : "（后端未提供变更明细）") + "\n\n确定应用吗？",
+        "应用预设", false).then(function (yes) {
+        if (!yes) return;
+        setBusy(btn, true, "应用中…");
+        postAction({ action: "scenarioApply", id: sc.id, confirm: true })
+          .then(function (res) { reportResult("scenarioResult", res, "场景预设已应用"); loadStatus(); })
+          .catch(function (err) { reportError("scenarioResult", err); })
+          .then(function () { setBusy(btn, false); });
+      });
+    });
+  });
+  box.querySelectorAll("[data-sc-export]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var sc = scenariosData[Number(btn.dataset.scExport)];
+      setBusy(btn, true, "导出中…");
+      postAction({ action: "scenarioExport", id: sc.id }).then(function (res) {
+        if (res && res.implemented === false) { toast("warn", "导出未完成：" + (res.message || "后端尚未实现")); return; }
+        if (!res || res.ok !== true) { toast("err", "导出失败：" + ((res && res.message) || "后端未返回 ok")); return; }
+        var preset = res.data && res.data.preset;
+        if (preset === undefined || preset === null) { toast("err", "导出失败：后端未返回 data.preset"); return; }
+        var fname = String(pick(sc, ["id", "name", "title"]) || "preset").replace(/[\\/:*?"<>|]/g, "_") + ".labpreset.json";
+        var blob = new Blob([JSON.stringify(preset, null, 2)], { type: "application/json" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = fname;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+        toast("ok", "预设已导出：" + fname);
+      }).catch(function (err) { reportError("scenarioResult", err); })
+      .then(function () { setBusy(btn, false); });
+    });
+  });
+}
+function loadScenarios() {
+  return api("/api/scenarios").then(function (res) {
+    if (!res || res.ok === false) throw new Error((res && res.message) || "场景预设接口返回失败");
+    var d = unwrap(res);
+    scenariosData = pick(d, ["scenarios", "presets", "list", "items"]) || [];
+    if (!Array.isArray(scenariosData)) scenariosData = [];
+    renderScenarios();
+  }).catch(function (err) {
+    scenariosData = [];
+    $("scenarioBox").innerHTML = emptyState("场景预设加载失败：" + err.message);
+    toast("err", "场景预设加载失败：" + err.message);
+  });
+}
+$("btnScenariosRefresh").addEventListener("click", function () { hideResult("scenarioResult"); loadScenarios(); });
+$("btnScenarioImport").addEventListener("click", function () { $("scenarioFile").click(); });
+$("scenarioFile").addEventListener("change", function () {
+  var file = this.files && this.files[0];
+  this.value = "";
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onerror = function () { toast("err", "预设文件读取失败"); };
+  reader.onload = function () {
+    var parsed;
+    try { parsed = JSON.parse(String(reader.result || "")); }
+    catch (e) { toast("err", "预设文件不是合法 JSON：" + e.message); return; }
+    var preset = (parsed && parsed.preset !== undefined) ? parsed.preset : parsed;
+    var name = (preset && (preset.name || preset.title || preset.id)) || file.name;
+    confirmDialog("导入场景预设", "将导入并应用预设「" + name + "」（文件 " + file.name + "）。\n\n确定导入吗？",
+      "导入并应用", false).then(function (yes) {
+      if (!yes) return;
+      postAction({ action: "scenarioImport", preset: preset, confirm: true })
+        .then(function (res) {
+          reportResult("scenarioResult", res, "预设已导入");
+          loadScenarios(); loadStatus();
+        })
+        .catch(function (err) { reportError("scenarioResult", err); });
+    });
+  };
+  reader.readAsText(file);
+});
+
+/* ---- course env badges ---- */
+var ENV_TOOLS = [
+  { key: "git", label: "Git" }, { key: "python", label: "Python" },
+  { key: "node", label: "Node" }, { key: "java", label: "Java" },
+  { key: "gcc", label: "GCC" }, { key: "vscode", label: "VSCode", alt: ["vs code", "code"] }
+];
+function normalizeEnv(res) {
+  var d = unwrap(res);
+  var raw = pick(d, ["tools", "env", "environment", "list", "items"]);
+  var map = {};
+  if (Array.isArray(raw)) {
+    raw.forEach(function (t) {
+      var name = String(pick(t, ["name", "id", "tool", "key"]) || "").toLowerCase();
+      if (name) map[name] = t;
+    });
+  } else if (raw && typeof raw === "object") {
+    Object.keys(raw).forEach(function (k) {
+      var v = raw[k];
+      map[k.toLowerCase()] = (v && typeof v === "object") ? v : { version: v, ready: !!v };
+    });
+  }
+  return map;
+}
+function loadEnv() {
+  $("envBox").innerHTML = '<div class="empty">正在检测工具链版本…</div>';
+  return api("/api/env").then(function (res) {
+    if (!res || res.ok === false) throw new Error((res && res.message) || "环境检测接口返回失败");
+    var map = normalizeEnv(res);
+    $("envBox").innerHTML = '<div class="env-grid">' + ENV_TOOLS.map(function (tool) {
+      var entry = map[tool.key];
+      if (!entry && tool.alt) for (var i = 0; i < tool.alt.length; i++) if (map[tool.alt[i]]) { entry = map[tool.alt[i]]; break; }
+      if (!entry) Object.keys(map).forEach(function (k) { if (!entry && k.indexOf(tool.key) >= 0) entry = map[k]; });
+      if (!entry) return '<span class="env-badge"><span class="light gray"></span><b>' + tool.label +
+        '</b><span class="badge gray">未检测到</span></span>';
+      var version = pick(entry, ["version", "ver", "v"]);
+      var readyRaw = pick(entry, ["ready", "installed", "available", "ok", "found"]);
+      var ready = readyRaw === undefined ? !!version : truthy(readyRaw);
+      return '<span class="env-badge"><span class="light ' + (ready ? "green" : "yellow") + '"></span><b>' +
+        tool.label + "</b>" + (version ? '<span class="ver">' + esc(version) + "</span>" : "") +
+        '<span class="badge ' + (ready ? "green" : "amber") + '">' + (ready ? "已就绪" : "未就绪") + "</span></span>";
+    }).join("") + "</div>";
+  }).catch(function (err) {
+    $("envBox").innerHTML = emptyState("环境检测失败：" + err.message);
+    toast("err", "环境检测失败：" + err.message);
+  });
+}
+$("btnEnvRefresh").addEventListener("click", loadEnv);
+
+/* ---- v5.2 init + command palette entries ---- */
+$("comparisonBox").innerHTML = emptyState("暂无对比数据，先运行一次一键武装。");
+$("fileList").innerHTML = emptyState("尚未加载文件列表。");
+$("processBox").innerHTML = emptyState("尚未加载进程列表。");
+$("portBox").innerHTML = emptyState("尚未加载端口列表。");
+$("backupBox").innerHTML = emptyState("尚未加载备份列表。");
+cmdCommands.splice(2, 0,
+  { label: "网络链路 / 代理 / 镜像全家桶", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnNetworkRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+  { label: "场景预设（极速课前 / 全栈开发 / 纯净清理）", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnScenariosRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+  { label: "开发环境就绪徽章", hint: "课程页", run: function () { gotoPage("courses"); } });
+loadNetwork();
+loadScenarios();
+
 </script>
 </body>
 </html>

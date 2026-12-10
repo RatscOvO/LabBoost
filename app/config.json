@@ -1,7 +1,7 @@
 {
   "meta": {
-    "name": "LabBoost 机房极速工作站 (v5.1.0 Web 控制台版)",
-    "version": "5.1.0",
+    "name": "LabBoost 机房极速工作站 (v5.2.0 Web 控制台版)",
+    "version": "5.2.0",
     "author": "LabBoost",
     "autoCountdownSeconds": 5
   },
@@ -41,7 +41,8 @@
       "dev_w64devkit": "1d4842404cc394b15e49978707e8995c8ba29da366bcd2c34561381ddd556d5e",
       "dev_openjdk21": "",
       "dev_maven": ""
-    }
+    },
+    "proxyMode": "auto"
   },
   "dnsProviders": [
     {

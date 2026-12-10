@@ -6,6 +6,14 @@
 $script:LabLogFile = $null
 $script:LabAria2Exe = $null
 $script:LabRefreshCache = $false
+$script:LabProxyMode = $null
+$script:LabDownloadRootDir = $null
+$script:LabDownloadCircuit = @{}
+$script:LabDownloadState = [ordered]@{
+    state = "idle"; source = ""; rateBps = [int64]0; retries = 0
+    resume = $false; verified = $false; message = ""
+    displayName = ""; bytes = [int64]0; updated = ""; pid = $PID
+}
 $script:LabStats = [ordered]@{
     StartTime          = Get-Date
     UseDomesticMirror  = $true
@@ -712,8 +720,8 @@ function Test-DownloadedFileIntegrity {
         if ($fi.Length -lt 4) { return $false }
 
         $ext = $fi.Extension.ToLowerInvariant()
-        # 若文件名带 .downloading / .prefetching 临时后缀，剥离后判断真实扩展名
-        if ($ext -in @(".downloading", ".prefetching")) {
+        # 若文件名带 .downloading / .prefetching / .part 临时后缀，剥离后判断真实扩展名
+        if ($ext -in @(".downloading", ".prefetching", ".part")) {
             $innerName = [System.IO.Path]::GetFileNameWithoutExtension($fi.Name)
             $ext = ([System.IO.Path]::GetExtension($innerName)).ToLowerInvariant()
         }
@@ -777,7 +785,7 @@ function Get-LabFileVerification {
             return $result
         }
         $ext = $item.Extension.ToLowerInvariant()
-        if ($ext -in @(".downloading", ".prefetching")) {
+        if ($ext -in @(".downloading", ".prefetching", ".part")) {
             $innerName = [System.IO.Path]::GetFileNameWithoutExtension($item.Name)
             $ext = ([System.IO.Path]::GetExtension($innerName)).ToLowerInvariant()
         }
@@ -850,6 +858,519 @@ function Get-LabFileVerification {
     }
 }
 
+# --- v5.2 弹性下载引擎 -------------------------------------------------------
+# 候选源并发短超时探测排序 + 会话级熔断（同 host 连续失败 2 次降权到队尾，
+# 全部熔断时仍尝试）+ .part 临时文件与 HTTP Range 续传（兼容旧 .downloading
+# 迁移）+ 15 秒低于 5 KB/s 看门狗切源 + 可重试错误指数退避（2/4/8 秒 +
+# 0~1.5 秒抖动），404/403/磁盘不足/校验失败快失败切源。下载状态同步写入
+# $script:LabDownloadState 与 logs/download-status.json 供 Web 控制台读取。
+function Get-LabDownloadLogsDir {
+    param([string]$RootDir = "")
+    if (-not [string]::IsNullOrWhiteSpace($RootDir)) { return (Join-Path $RootDir "logs") }
+    try {
+        if ($script:LabDownloadRootDir) { return (Join-Path ([string]$script:LabDownloadRootDir) "logs") }
+    } catch {}
+    try {
+        if ($script:RootDir) { return (Join-Path ([string]$script:RootDir) "logs") }
+    } catch {}
+    if ($script:LabLogFile) {
+        $parent = Split-Path -Parent ([string]$script:LabLogFile)
+        if ($parent) { return $parent }
+    }
+    return $null
+}
+
+function Update-LabDownloadState {
+    param([hashtable]$Fields)
+    if (-not $script:LabDownloadState) {
+        $script:LabDownloadState = [ordered]@{
+            state = "idle"; source = ""; rateBps = [int64]0; retries = 0
+            resume = $false; verified = $false; message = ""
+            displayName = ""; bytes = [int64]0; updated = ""; pid = $PID
+        }
+    }
+    foreach ($key in @($Fields.Keys)) { $script:LabDownloadState[$key] = $Fields[$key] }
+    $script:LabDownloadState["updated"] = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    $script:LabDownloadState["pid"] = $PID
+    # 尽量落盘供 Web 进程读取（下载通常在子进程里，脚本变量跨进程不可见）。
+    try {
+        $logsDir = Get-LabDownloadLogsDir
+        if ($logsDir) {
+            if (-not (Test-Path -LiteralPath $logsDir)) {
+                New-Item -ItemType Directory -Path $logsDir -Force -ErrorAction Stop | Out-Null
+            }
+            $target = Join-Path $logsDir "download-status.json"
+            $tmp = $target + ".tmp" + $PID
+            $json = $script:LabDownloadState | ConvertTo-Json -Depth 4
+            for ($i = 0; $i -lt 3; $i++) {
+                try {
+                    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+                    Move-Item -LiteralPath $tmp -Destination $target -Force -ErrorAction Stop
+                    break
+                } catch {
+                    if ($i -lt 2) { Start-Sleep -Milliseconds 120 }
+                }
+            }
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
+
+function Get-LabDownloadHostKey {
+    param([string]$Url)
+    try {
+        $uri = [System.Uri]$Url
+        if ($uri.Host) { return $uri.Host.ToLowerInvariant() }
+    } catch {}
+    return ([string]$Url).ToLowerInvariant()
+}
+
+function Register-LabDownloadSourceResult {
+    param([string]$Url, [bool]$Success, [string]$ErrorText = "")
+    if (-not $script:LabDownloadCircuit) { $script:LabDownloadCircuit = @{} }
+    $key = Get-LabDownloadHostKey -Url $Url
+    $entry = $script:LabDownloadCircuit[$key]
+    if (-not $entry) {
+        $entry = @{ failures = 0; circuit = "closed"; lastError = ""; updated = "" }
+        $script:LabDownloadCircuit[$key] = $entry
+    }
+    if ($Success) {
+        $entry.failures = 0
+        $entry.circuit = "closed"
+        $entry.lastError = ""
+    } else {
+        $entry.failures = [int]$entry.failures + 1
+        if ([int]$entry.failures -ge 2) { $entry.circuit = "open" }
+        $entry.lastError = $ErrorText
+    }
+    $entry.updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    # 尽量落盘供 Web 进程读取熔断状态（下载通常在子进程里）。
+    try {
+        $logsDir = Get-LabDownloadLogsDir
+        if ($logsDir) {
+            if (-not (Test-Path -LiteralPath $logsDir)) {
+                New-Item -ItemType Directory -Path $logsDir -Force -ErrorAction Stop | Out-Null
+            }
+            $target = Join-Path $logsDir "download-circuit.json"
+            $tmp = $target + ".tmp" + $PID
+            [System.IO.File]::WriteAllText($tmp,
+                ($script:LabDownloadCircuit | ConvertTo-Json -Depth 4),
+                (New-Object System.Text.UTF8Encoding($false)))
+            Move-Item -LiteralPath $tmp -Destination $target -Force -ErrorAction Stop
+        }
+    } catch {}
+    return $entry
+}
+
+function Get-LabDownloadCircuit {
+    param([string]$Url = "", [string]$HostName = "")
+    $key = if ($HostName) { $HostName.ToLowerInvariant() } else { Get-LabDownloadHostKey -Url $Url }
+    if ($script:LabDownloadCircuit -and $script:LabDownloadCircuit.ContainsKey($key)) {
+        $entry = $script:LabDownloadCircuit[$key]
+        return [PSCustomObject]@{ circuit = [string]$entry.circuit; failures = [int]$entry.failures; host = $key }
+    }
+    return [PSCustomObject]@{ circuit = "closed"; failures = 0; host = $key }
+}
+
+function Get-LabDownloadBackoffSec {
+    param([int]$RetryIndex)
+    $bases = @(2.0, 4.0, 8.0)
+    $idx = [math]::Min([math]::Max($RetryIndex, 0), 2)
+    $jitter = (Get-Random -Minimum 0 -Maximum 1501) / 1000.0
+    return [math]::Round($bases[$idx] + $jitter, 3)
+}
+
+function Get-LabDownloadFailureKind {
+    # retry=退避后重试同源；fastfail/disk/slow/verify=立即切源；range=416 类续传冲突。
+    param(
+        [int]$HttpCode = 0,
+        [int]$ExitCode = 0,
+        [string]$Text = "",
+        [string]$Engine = "",
+        [switch]$VerifyFailed
+    )
+    if ($VerifyFailed) { return "verify" }
+    if ($HttpCode -eq 416) { return "range" }
+    if ($HttpCode -in @(404, 403, 401, 410)) { return "fastfail" }
+    if ($HttpCode -in @(429, 502, 503, 504)) { return "retry" }
+    if ($Text -match '(?i)too slow|speed.{0,20}below|lowest-speed|低速看门狗') { return "slow" }
+    if ($Text -match '(?i)no space left|not enough space|disk (is )?full|磁盘空间不足|failed writing|error writing to file') { return "disk" }
+    if ($Engine -eq "aria2") {
+        if ($ExitCode -eq 5) { return "slow" }
+        if ($ExitCode -eq 9) { return "disk" }
+        if ($ExitCode -in @(3, 4)) { return "fastfail" }
+        if ($ExitCode -eq 8) { return "range" }
+    }
+    if ($Engine -eq "curl") {
+        if ($ExitCode -in @(33, 36)) { return "range" }
+        if ($ExitCode -eq 23) { return "disk" }
+        if ($ExitCode -in @(60, 51, 58, 59)) { return "fastfail" }
+    }
+    if ($Text -match '(?i)416|range not satisfiable|doesn.t seem to support byte ranges|cannot resume') { return "range" }
+    if ($Text -match '(?i)timed out|timeout|connection (was )?reset|recv failure|empty reply|connection refused|could not resolve|network is unreachable') { return "retry" }
+    if ($HttpCode -ge 500) { return "retry" }
+    if ($HttpCode -ge 400) { return "fastfail" }
+    return "retry"
+}
+
+function Get-LabDownloadSourceRanking {
+    # 并发 HEAD 短超时探测（405/501 时 Range GET 兜底），按延迟排序；
+    # 熔断源降权到队尾，全部熔断时仍保留排序尝试。探测失败不阻塞太久。
+    param([string[]]$Urls, $Proxy, [int]$TimeoutMs = 2500)
+    $items = [System.Collections.Generic.List[object]]::new()
+    $index = 0
+    foreach ($url in @($Urls)) {
+        $circuit = Get-LabDownloadCircuit -Url $url
+        $items.Add([PSCustomObject]@{
+            Url = $url; Index = $index; LatencyMs = 9999; Reachable = $false
+            StatusCode = 0; Circuit = $circuit.circuit; Failures = $circuit.failures
+        })
+        $index++
+    }
+    if ($items.Count -le 1) { return @($items) }
+    $proxyUrl = ""
+    $useProxy = $false
+    if ($Proxy -and $Proxy.Enabled -and $Proxy.Url) { $proxyUrl = [string]$Proxy.Url; $useProxy = $true }
+    $probeScript = {
+        param($Url, $ProxyUrl, $UseProxy, $TimeoutMs)
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $code = 0
+        $reachable = $false
+        foreach ($method in @("HEAD", "RANGE")) {
+            try {
+                $req = [System.Net.HttpWebRequest]::Create($Url)
+                if ($method -eq "HEAD") { $req.Method = "HEAD" }
+                else { $req.Method = "GET"; $req.AddRange(0, 0) }
+                $req.Timeout = $TimeoutMs
+                $req.ReadWriteTimeout = $TimeoutMs
+                $req.AllowAutoRedirect = $true
+                $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/5.2"
+                if ($UseProxy) { $req.Proxy = New-Object System.Net.WebProxy($ProxyUrl) }
+                else { $req.Proxy = $null }
+                $resp = $req.GetResponse()
+                $code = [int]$resp.StatusCode
+                $resp.Close()
+            } catch {
+                $code = 0
+                try {
+                    if ($_.Exception.Response) {
+                        $code = [int]$_.Exception.Response.StatusCode
+                        $_.Exception.Response.Close()
+                    }
+                } catch {}
+            }
+            if ($code -gt 0 -and $code -notin @(405, 501)) { break }
+            if ($method -eq "RANGE") { break }
+        }
+        $sw.Stop()
+        # 403/404 说明主机可达（下载阶段会快失败切源）；429/5xx 视为当前不可用降权。
+        if (($code -ge 200 -and $code -lt 400) -or $code -in @(403, 404)) { $reachable = $true }
+        return [PSCustomObject]@{
+            Url = $Url; Reachable = $reachable; StatusCode = $code
+            LatencyMs = if ($reachable) { [int]$sw.ElapsedMilliseconds } else { 9999 }
+        }
+    }
+    $pool = $null
+    try {
+        $pool = [runspacefactory]::CreateRunspacePool(1, [math]::Min(8, $items.Count))
+        $pool.Open()
+        $jobs = @()
+        foreach ($item in $items) {
+            $ps = [powershell]::Create()
+            $ps.RunspacePool = $pool
+            [void]$ps.AddScript($probeScript).AddArgument($item.Url).AddArgument($proxyUrl).AddArgument($useProxy).AddArgument($TimeoutMs)
+            $jobs += @{ PS = $ps; Handle = $ps.BeginInvoke(); Item = $item }
+        }
+        foreach ($job in $jobs) {
+            try {
+                $res = @($job.PS.EndInvoke($job.Handle)) | Select-Object -First 1
+                if ($res) {
+                    $job.Item.Reachable = [bool]$res.Reachable
+                    $job.Item.LatencyMs = [int]$res.LatencyMs
+                    $job.Item.StatusCode = [int]$res.StatusCode
+                }
+            } catch {}
+            $job.PS.Dispose()
+        }
+    } catch {
+        Write-LabLog "候选源探测异常，按原顺序尝试：$($_.Exception.Message)" "DEBUG"
+    } finally {
+        if ($pool) { try { $pool.Close(); $pool.Dispose() } catch {} }
+    }
+    $allOpen = (@($items | Where-Object { $_.Circuit -ne "open" }).Count -eq 0)
+    $ranked = @($items | Sort-Object `
+        @{ Expression = { if (-not $allOpen -and $_.Circuit -eq "open") { 1 } else { 0 } } }, `
+        @{ Expression = { if ($_.Reachable) { 0 } else { 1 } } }, `
+        LatencyMs, Index)
+    return $ranked
+}
+
+function Invoke-LabHttpRangeDownload {
+    # 无 curl/aria2 时的流式回退（替代旧 WebClient.DownloadFile：无续传、无看门狗）。
+    # HttpWebRequest AddRange 续传；服务端忽略 Range 返回 200 时截断重下；
+    # 15 秒窗口平均速率低于 5 KB/s 主动中止切源。
+    param(
+        [string]$Url,
+        [string]$PartFile,
+        $Proxy,
+        [int]$TimeoutSec = 180,
+        [string]$DisplayName = "文件"
+    )
+    $existing = [int64]0
+    if (Test-Path -LiteralPath $PartFile -PathType Leaf) {
+        try { $existing = [int64](Get-Item -LiteralPath $PartFile).Length } catch {}
+    }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $resp = $null
+    $fs = $null
+    try {
+        $req = [System.Net.HttpWebRequest]::Create($Url)
+        $req.Method = "GET"
+        $req.Timeout = [math]::Min([math]::Max($TimeoutSec, 5), 30) * 1000
+        $req.ReadWriteTimeout = 15000
+        $req.AllowAutoRedirect = $true
+        $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/5.2"
+        if ($Proxy -and $Proxy.Enabled -and $Proxy.Url) {
+            $req.Proxy = New-Object System.Net.WebProxy([string]$Proxy.Url)
+        } else {
+            $req.Proxy = $null
+        }
+        if ($existing -gt 0) { $req.AddRange($existing) }
+        try {
+            $resp = $req.GetResponse()
+        } catch [System.Net.WebException] {
+            $code = 0
+            if ($_.Exception.Response) {
+                $code = [int]$_.Exception.Response.StatusCode
+                $_.Exception.Response.Close()
+            }
+            $msg = $_.Exception.Message
+            return [PSCustomObject]@{
+                Downloaded = $false; HttpCode = $code; ExitCode = 0; RateBps = [int64]0
+                ErrorText = "HTTP $code $msg"
+                Kind = (Get-LabDownloadFailureKind -HttpCode $code -Text $msg -Engine "http")
+            }
+        }
+        $code = [int]$resp.StatusCode
+        if ($code -notin @(200, 206)) {
+            return [PSCustomObject]@{
+                Downloaded = $false; HttpCode = $code; ExitCode = 0; RateBps = [int64]0
+                ErrorText = "HTTP $code"
+                Kind = (Get-LabDownloadFailureKind -HttpCode $code -Engine "http")
+            }
+        }
+        $append = ($existing -gt 0 -and $code -eq 206)
+        if ($existing -gt 0 -and $code -eq 200) {
+            Write-LabLog "服务端忽略 Range（返回 200），[$DisplayName] 从头下载" "WARN"
+            $existing = 0
+        }
+        $mode = if ($append) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+        $fs = New-Object System.IO.FileStream($PartFile, $mode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $stream = $resp.GetResponseStream()
+        try { $stream.ReadTimeout = 15000 } catch {}
+        $buffer = New-Object byte[] 65536
+        $downloaded = [int64]0
+        $windowStart = Get-Date
+        $windowBytes = [int64]0
+        $lastStateAt = Get-Date
+        while ($true) {
+            if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) {
+                throw "下载超时（超过 $TimeoutSec 秒）"
+            }
+            $read = $stream.Read($buffer, 0, $buffer.Length)
+            if ($read -le 0) { break }
+            $fs.Write($buffer, 0, $read)
+            $downloaded += $read
+            $windowBytes += $read
+            $windowSec = ((Get-Date) - $windowStart).TotalSeconds
+            if ($windowSec -ge 15) {
+                $windowRate = $windowBytes / $windowSec
+                if ($windowRate -lt 5120) {
+                    throw "低速看门狗：15 秒平均速率 $([int]$windowRate) B/s 低于 5120 B/s，中止切源"
+                }
+                $windowStart = Get-Date
+                $windowBytes = [int64]0
+            }
+            if (((Get-Date) - $lastStateAt).TotalSeconds -ge 2) {
+                $lastStateAt = Get-Date
+                $rate = if ($sw.Elapsed.TotalSeconds -gt 0) { [int64]($downloaded / $sw.Elapsed.TotalSeconds) } else { [int64]0 }
+                Update-LabDownloadState -Fields @{
+                    state = "downloading"; source = $Url; rateBps = $rate
+                    resume = [bool]($existing -gt 0); bytes = [int64]($existing + $downloaded)
+                    message = "HttpWebRequest 流式下载中"
+                }
+            }
+        }
+        $fs.Flush()
+        $rateBps = if ($sw.Elapsed.TotalSeconds -gt 0) { [int64]($downloaded / $sw.Elapsed.TotalSeconds) } else { [int64]0 }
+        return [PSCustomObject]@{
+            Downloaded = $true; HttpCode = $code; ExitCode = 0; RateBps = $rateBps
+            ErrorText = ""; Kind = ""
+        }
+    } catch {
+        $msg = $_.Exception.Message
+        $kind = Get-LabDownloadFailureKind -Text $msg -Engine "http"
+        if ($msg -match '低速看门狗') { $kind = "slow" }
+        return [PSCustomObject]@{
+            Downloaded = $false; HttpCode = 0; ExitCode = 0; RateBps = [int64]0
+            ErrorText = $msg; Kind = $kind
+        }
+    } finally {
+        if ($fs) { try { $fs.Dispose() } catch {} }
+        if ($resp) { try { $resp.Close() } catch {} }
+        $sw.Stop()
+    }
+}
+
+function Invoke-LabDownloadAttempt {
+    param(
+        [string]$Url,
+        [string]$PartFile,
+        $Proxy,
+        [int]$TimeoutSec = 180,
+        [int64]$MinSizeBytes = 0,
+        [string]$DisplayName = "文件"
+    )
+    $beforeBytes = [int64]0
+    if (Test-Path -LiteralPath $PartFile -PathType Leaf) {
+        try { $beforeBytes = [int64](Get-Item -LiteralPath $PartFile).Length } catch {}
+    }
+    $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
+    $hasCurl = Test-Path -LiteralPath $curlExe
+    $hasAria2 = ($script:LabAria2Exe -and (Test-Path -LiteralPath $script:LabAria2Exe))
+    $useProxy = [bool]($Proxy -and $Proxy.Enabled -and $Proxy.Url)
+    # 直连时临时清除代理环境变量，防止 aria2/curl 自行读取死代理；结束后恢复。
+    $savedEnv = @{}
+    if (-not $useProxy) {
+        foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
+            $savedEnv[$name] = [System.Environment]::GetEnvironmentVariable($name, "Process")
+            [System.Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+    }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($hasAria2 -and $MinSizeBytes -ge 5000000) {
+            $ariaArgs = @(
+                "-x", "8", "-s", "8", "-k", "1M",
+                "--continue=true", "--auto-file-renaming=false", "--allow-overwrite=true",
+                "--connect-timeout=15", "--timeout=30", "--max-tries=1",
+                "--lowest-speed-limit=5120",
+                "--summary-interval=0", "--console-log-level=warn",
+                "--user-agent=LabBoost/5.2",
+                "-d", (Split-Path $PartFile -Parent), "-o", (Split-Path $PartFile -Leaf)
+            )
+            if ($useProxy) { $ariaArgs += @("--all-proxy=$($Proxy.Url)") }
+            $ariaArgs += $Url
+            $ariaOutput = & $script:LabAria2Exe @ariaArgs 2>&1
+            $ariaExit = $LASTEXITCODE
+            $ariaText = ($ariaOutput | ForEach-Object { [string]$_ }) -join "`n"
+            if ($ariaText) {
+                Write-LabLog "Aria2c 输出：$(($ariaText -split "`n" | Select-Object -Last 5) -join ' | ')" "DEBUG"
+            }
+            $afterBytes = [int64]0
+            if (Test-Path -LiteralPath $PartFile -PathType Leaf) {
+                try { $afterBytes = [int64](Get-Item -LiteralPath $PartFile).Length } catch {}
+            }
+            $delta = [math]::Max([int64]0, $afterBytes - $beforeBytes)
+            $rate = if ($sw.Elapsed.TotalSeconds -gt 0) { [int64]($delta / $sw.Elapsed.TotalSeconds) } else { [int64]0 }
+            if ($ariaExit -eq 0 -and (Test-Path -LiteralPath $PartFile -PathType Leaf)) {
+                return [PSCustomObject]@{ Downloaded = $true; HttpCode = 0; ExitCode = 0; RateBps = $rate; ErrorText = ""; Kind = ""; Engine = "aria2" }
+            }
+            $errText = "Aria2c 退出码 $ariaExit $(($ariaText -split "`n" | Select-Object -Last 2) -join ' ')"
+            return [PSCustomObject]@{
+                Downloaded = $false; HttpCode = 0; ExitCode = [int]$ariaExit; RateBps = $rate
+                ErrorText = $errText
+                Kind = (Get-LabDownloadFailureKind -ExitCode ([int]$ariaExit) -Text $ariaText -Engine "aria2")
+                Engine = "aria2"
+            }
+        }
+        if ($hasCurl) {
+            $curlArgs = @(
+                "-L", "--fail", "--ssl-no-revoke",
+                "--connect-timeout", "15",
+                "--max-time", "$TimeoutSec",
+                "--speed-limit", "5120", "--speed-time", "15",
+                "-C", "-",
+                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/5.2",
+                "-sS", "-w", "`nLABBOOST_HTTP:%{http_code}|%{speed_download}|%{size_download}|%{url_effective}",
+                "-o", $PartFile
+            )
+            if ($useProxy) { $curlArgs += @("--proxy", [string]$Proxy.Url) }
+            else { $curlArgs += @("--noproxy", "*") }
+            $curlArgs += $Url
+            $curlOutput = & $curlExe @curlArgs 2>&1
+            $exitCode = $LASTEXITCODE
+            $curlText = ($curlOutput | ForEach-Object { [string]$_ }) -join "`n"
+            if ($curlText) {
+                Write-LabLog "curl 结果：$(($curlText -split "`n" | Select-Object -Last 5) -join ' | ')" "DEBUG"
+            }
+            $httpCode = 0
+            $rate = [int64]0
+            if ($curlText -match 'LABBOOST_HTTP:(\d+)\|([0-9.]+)\|') {
+                $httpCode = [int]$Matches[1]
+                $rate = [int64][double]$Matches[2]
+            }
+            if ($rate -le 0) {
+                $afterBytes = [int64]0
+                if (Test-Path -LiteralPath $PartFile -PathType Leaf) {
+                    try { $afterBytes = [int64](Get-Item -LiteralPath $PartFile).Length } catch {}
+                }
+                $delta = [math]::Max([int64]0, $afterBytes - $beforeBytes)
+                if ($sw.Elapsed.TotalSeconds -gt 0) { $rate = [int64]($delta / $sw.Elapsed.TotalSeconds) }
+            }
+            if ($exitCode -eq 0 -and (Test-Path -LiteralPath $PartFile -PathType Leaf)) {
+                return [PSCustomObject]@{ Downloaded = $true; HttpCode = $httpCode; ExitCode = 0; RateBps = $rate; ErrorText = ""; Kind = ""; Engine = "curl" }
+            }
+            $errText = "curl 退出码 $exitCode HTTP $httpCode $(($curlText -split "`n" | Select-Object -Last 2) -join ' ')"
+            return [PSCustomObject]@{
+                Downloaded = $false; HttpCode = $httpCode; ExitCode = [int]$exitCode; RateBps = $rate
+                ErrorText = $errText
+                Kind = (Get-LabDownloadFailureKind -HttpCode $httpCode -ExitCode ([int]$exitCode) -Text $curlText -Engine "curl")
+                Engine = "curl"
+            }
+        }
+        $httpResult = Invoke-LabHttpRangeDownload -Url $Url -PartFile $PartFile -Proxy $Proxy `
+            -TimeoutSec $TimeoutSec -DisplayName $DisplayName
+        $httpResult | Add-Member -NotePropertyName Engine -NotePropertyValue "http" -Force
+        return $httpResult
+    } catch {
+        $msg = $_.Exception.Message
+        return [PSCustomObject]@{
+            Downloaded = $false; HttpCode = 0; ExitCode = 0; RateBps = [int64]0
+            ErrorText = $msg
+            Kind = (Get-LabDownloadFailureKind -Text $msg)
+            Engine = "unknown"
+        }
+    } finally {
+        $sw.Stop()
+        foreach ($name in @($savedEnv.Keys)) {
+            [System.Environment]::SetEnvironmentVariable($name, $savedEnv[$name], "Process")
+        }
+    }
+}
+
+function Get-LabEffectiveDownloadProxy {
+    # 优先代理感知（MirrorDetect 的 Get-LabProxyAwareness：模式/死代理/本地端口），
+    # 其次旧 Get-LabProxyForDownload（SystemRepair 定义，WebUI 加载后会被增强版覆盖）。
+    if (Get-Command "Get-LabProxyAwareness" -ErrorAction SilentlyContinue) {
+        try { return (Get-LabProxyAwareness) } catch {}
+    }
+    if (Get-Command "Get-LabProxyForDownload" -ErrorAction SilentlyContinue) {
+        try {
+            $legacy = Get-LabProxyForDownload
+            if ($script:LabProxyMode -eq "direct") {
+                return [PSCustomObject]@{
+                    Enabled = $false; Url = ""; Source = "直连（proxyMode=direct）"
+                    Bypass = ""; PacUrl = [string]$legacy.PacUrl; Mode = "direct"
+                }
+            }
+            return $legacy
+        } catch {}
+    }
+    return [PSCustomObject]@{ Enabled = $false; Url = ""; Source = "直连"; Bypass = ""; PacUrl = ""; Mode = "auto" }
+}
+
 function Invoke-LabDownload {
     param(
         [string[]]$Urls,
@@ -876,6 +1397,11 @@ function Invoke-LabDownload {
             $uniqueUrls.Add($url.Trim())
         }
     }
+    Update-LabDownloadState -Fields @{
+        state = "probing"; source = ""; rateBps = [int64]0; retries = 0
+        resume = $false; verified = $false; displayName = $DisplayName
+        message = "准备下载 $DisplayName"
+    }
 
     if (-not $forceRefresh -and (Test-Path $OutFile -PathType Leaf)) {
         $verify = Get-LabFileVerification -FilePath $OutFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash -ExpectedPublisherPatterns $ExpectedPublisherPatterns
@@ -884,6 +1410,11 @@ function Invoke-LabDownload {
             Write-LabLog "命中本地缓存 [$DisplayName] ($sizeMB MB，SHA256=$($verify.Sha256)，签名=$($verify.SignatureStatus))" "OK"
             $script:LabStats.CacheHits++
             $script:LabStats.LastDownloadErrors[$DisplayName] = ""
+            Update-LabDownloadState -Fields @{
+                state = "done"; source = "cache"; rateBps = [int64]0; retries = 0
+                resume = $false; verified = $true; bytes = [int64]$verify.SizeBytes
+                message = "命中本地缓存且校验通过"
+            }
             return $true
         }
         $badPath = "$OutFile.bad." + (Get-Date -Format "yyyyMMddHHmmss")
@@ -899,6 +1430,7 @@ function Invoke-LabDownload {
         $msg = "没有可用下载地址，且本地缓存不存在或校验失败"
         $script:LabStats.LastDownloadErrors[$DisplayName] = $msg
         Write-LabLog "下载失败 [$DisplayName]：$msg" "ERROR"
+        Update-LabDownloadState -Fields @{ state = "failed"; verified = $false; message = $msg }
         return $false
     }
 
@@ -906,130 +1438,163 @@ function Invoke-LabDownload {
     if (-not (Test-Path $parentDir)) {
         New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
     }
-    $tempFile = "$OutFile.downloading"
-    $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
-    $hasCurl = Test-Path $curlExe
-    $hasAria2 = ($script:LabAria2Exe -and (Test-Path $script:LabAria2Exe))
-    $proxy = $null
-    if (Get-Command "Get-LabProxyForDownload" -ErrorAction SilentlyContinue) {
-        $proxy = Get-LabProxyForDownload
+    # .part 临时文件；旧版 .downloading 残片迁移过来继续续传（保留较大的一份）。
+    $tempFile = "$OutFile.part"
+    $legacyFile = "$OutFile.downloading"
+    try {
+        if (Test-Path -LiteralPath $legacyFile -PathType Leaf) {
+            $legacySize = [int64](Get-Item -LiteralPath $legacyFile).Length
+            $partSize = [int64]0
+            if (Test-Path -LiteralPath $tempFile -PathType Leaf) {
+                $partSize = [int64](Get-Item -LiteralPath $tempFile).Length
+            }
+            if ($legacySize -gt $partSize) {
+                Move-Item -LiteralPath $legacyFile -Destination $tempFile -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath "$legacyFile.aria2") {
+                    Move-Item -LiteralPath "$legacyFile.aria2" -Destination "$tempFile.aria2" -Force -ErrorAction SilentlyContinue
+                }
+                Write-LabLog "旧 .downloading 残片（$legacySize 字节）已迁移为 .part，将尝试续传" "INFO"
+            } else {
+                Remove-Item -LiteralPath $legacyFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath "$legacyFile.aria2" -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {
+        Write-LabLog "迁移旧 .downloading 残片失败，将按现有 .part 继续：$($_.Exception.Message)" "WARN"
     }
+
+    $proxy = Get-LabEffectiveDownloadProxy
     if ($proxy -and $proxy.Enabled) {
         Write-LabLog "下载将使用代理 $($proxy.Url)（来源：$($proxy.Source)）" "INFO"
     } elseif ($proxy -and $proxy.PacUrl) {
         Write-LabLog "检测到 PAC 代理 $($proxy.PacUrl)，curl/Aria2 无法直接解析，将尝试直连" "WARN"
+    } elseif ($proxy -and $proxy.Message) {
+        Write-LabLog ([string]$proxy.Message) "INFO"
     }
 
-    foreach ($url in $uniqueUrls) {
-        for ($attempt = 1; $attempt -le [math]::Max(1, $RetryCount); $attempt++) {
-            $engineTag = if ($hasAria2 -and $MinSizeBytes -ge 5000000) { "Aria2c" } elseif ($hasCurl) { "curl" } else { "WebClient" }
-            Write-LabLog "正在下载 [$DisplayName] ($engineTag，尝试 $attempt/$RetryCount)：$url" "INFO"
-            $attemptErrors = [System.Collections.Generic.List[string]]::new()
-            try {
-                $downloaded = $false
-                if ($hasAria2 -and $MinSizeBytes -ge 5000000) {
-                    $ariaOutName = Split-Path $tempFile -Leaf
-                    $ariaDir = Split-Path $tempFile -Parent
-                    $ariaArgs = @(
-                        "-x", "8", "-s", "8", "-k", "1M",
-                        "--continue=true", "--auto-file-renaming=false", "--allow-overwrite=true",
-                        "--connect-timeout=15", "--timeout=60", "--max-tries=2",
-                        "--summary-interval=0", "--console-log-level=warn",
-                        "--user-agent=LabBoost/4.4",
-                        "-d", $ariaDir, "-o", $ariaOutName
-                    )
-                    if ($proxy -and $proxy.Enabled) { $ariaArgs += @("--all-proxy=$($proxy.Url)") }
-                    $ariaArgs += $url
-                    $ariaOutput = & $script:LabAria2Exe @ariaArgs 2>&1
-                    $ariaExit = $LASTEXITCODE
-                    if ($ariaOutput) {
-                        Write-LabLog "Aria2c 输出：$(($ariaOutput | Select-Object -Last 5) -join ' | ')" "DEBUG"
-                    }
-                    if ($ariaExit -eq 0 -and (Test-Path $tempFile)) {
-                        $downloaded = $true
-                    } else {
-                        $attemptErrors.Add("Aria2c 退出码 $ariaExit")
-                        # 保留 .downloading 与 .aria2 以便续传；只有校验失败时才删除。
-                    }
-                }
+    $ranking = @(Get-LabDownloadSourceRanking -Urls $uniqueUrls.ToArray() -Proxy $proxy)
+    if ($ranking.Count -gt 1) {
+        $rankText = ($ranking | ForEach-Object {
+            "{0}({1}ms{2}{3})" -f (Get-LabDownloadHostKey -Url $_.Url), $_.LatencyMs,
+                $(if ($_.Reachable) { "" } else { ",不可达" }),
+                $(if ($_.Circuit -eq "open") { ",熔断" } else { "" })
+        }) -join " > "
+        Write-LabLog "候选源排序 [$DisplayName]：$rankText" "INFO"
+    }
+    $maxAttempts = [math]::Max(1, $RetryCount)
+    $totalRetries = 0
 
-                if (-not $downloaded -and $hasCurl) {
-                    $curlArgs = @(
-                        "-L", "--fail", "--ssl-no-revoke",
-                        "--connect-timeout", "15",
-                        "--max-time", "$TimeoutSec",
-                        "--speed-limit", "10240", "--speed-time", "30",
-                        "--retry", "2", "--retry-delay", "2", "--retry-all-errors",
-                        "-C", "-",
-                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4",
-                        "-sS", "-w", "`nLABBOOST_HTTP:%{http_code}|%{content_type}|%{size_download}|%{url_effective}",
-                        "-o", $tempFile
-                    )
-                    if ($proxy -and $proxy.Enabled) { $curlArgs += @("--proxy", $proxy.Url) }
-                    $curlArgs += $url
-                    $curlOutput = & $curlExe @curlArgs 2>&1
-                    $exitCode = $LASTEXITCODE
-                    $curlText = ($curlOutput | ForEach-Object { [string]$_ }) -join "`n"
-                    if ($curlText) {
-                        Write-LabLog "curl 结果：$(($curlText -split "`n" | Select-Object -Last 5) -join ' | ')" "DEBUG"
-                    }
-                    if ($exitCode -ne 0) {
-                        $attemptErrors.Add("curl 退出码 $exitCode：$(($curlText -split "`n" | Select-Object -Last 2) -join ' ')")
-                        # 416/33/36 常表示服务器不支持续传或本地残片大于远端文件，此时删除残片重试一次。
-                        if ($exitCode -in @(33, 36) -or $curlText -match '416|range') {
-                            Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
-                            $fallbackArgs = @($curlArgs | Where-Object { $_ -notin @("-C", "-") })
-                            $fallbackOutput = & $curlExe @fallbackArgs 2>&1
-                            $exitCode = $LASTEXITCODE
-                            if ($exitCode -ne 0) {
-                                $attemptErrors.Add("curl 无续传重试退出码 $exitCode")
-                            }
-                        }
-                    }
-                    if ($exitCode -eq 0 -and (Test-Path $tempFile)) {
-                        $downloaded = $true
-                    }
-                } elseif (-not $downloaded) {
-                    $wc = New-Object System.Net.WebClient
-                    try {
-                        $wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4")
-                        if ($proxy -and $proxy.Enabled) {
-                            $wc.Proxy = New-Object System.Net.WebProxy($proxy.Url)
-                        }
-                        $wc.DownloadFile($url, $tempFile)
-                        $downloaded = $true
-                    } finally {
-                        $wc.Dispose()
-                    }
-                }
+    foreach ($source in $ranking) {
+        $url = [string]$source.Url
+        $attempt = 0
+        $rangeRetried = $false
+        while ($attempt -lt $maxAttempts) {
+            $attempt++
+            $partBytes = [int64]0
+            if (Test-Path -LiteralPath $tempFile -PathType Leaf) {
+                try { $partBytes = [int64](Get-Item -LiteralPath $tempFile).Length } catch {}
+            }
+            $resume = ($partBytes -gt 0)
+            Write-LabLog "正在下载 [$DisplayName]（尝试 $attempt/$maxAttempts$(if ($resume) { "，续传 $partBytes 字节" })）：$url" "INFO"
+            Update-LabDownloadState -Fields @{
+                state = "downloading"; source = $url; retries = $totalRetries
+                resume = $resume; verified = $false; bytes = $partBytes
+                message = "下载中（尝试 $attempt/$maxAttempts）"
+            }
+            $result = Invoke-LabDownloadAttempt -Url $url -PartFile $tempFile -Proxy $proxy `
+                -TimeoutSec $TimeoutSec -MinSizeBytes $MinSizeBytes -DisplayName $DisplayName
 
-                if ($downloaded -and (Test-Path $tempFile -PathType Leaf)) {
+            if ($result.Downloaded -and (Test-Path -LiteralPath $tempFile -PathType Leaf)) {
+                Update-LabDownloadState -Fields @{
+                    state = "verifying"; source = $url; rateBps = [int64]$result.RateBps
+                    retries = $totalRetries; resume = $resume; message = "下载完成，校验中"
+                }
+                $verify = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash -ExpectedPublisherPatterns $ExpectedPublisherPatterns
+                if ($verify.Valid) {
+                    Move-Item -LiteralPath $tempFile -Destination $OutFile -Force -ErrorAction Stop
+                    Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue
+                    try { Unblock-File -LiteralPath $OutFile -ErrorAction SilentlyContinue } catch {}
+                    [void](Register-LabDownloadSourceResult -Url $url -Success $true)
+                    $sizeMB = [math]::Round($verify.SizeBytes / 1MB, 2)
+                    Write-LabLog "下载完成 [$DisplayName]：$sizeMB MB，SHA256=$($verify.Sha256)，签名=$($verify.SignatureStatus)" "OK"
+                    $script:LabStats.DownloadsDone++
+                    $script:LabStats.LastDownloadErrors[$DisplayName] = ""
+                    Update-LabDownloadState -Fields @{
+                        state = "done"; source = $url; rateBps = [int64]$result.RateBps
+                        retries = $totalRetries; resume = $resume; verified = $true
+                        bytes = [int64]$verify.SizeBytes; message = "下载完成且校验通过（$($result.Engine)）"
+                    }
+                    return $true
+                }
+                # SHA256/签名/文件头校验失败：删 .part 快失败切源，绝不保留坏残片续传。
+                $errText = "下载后校验失败：$($verify.Reason)"
+                $errors.Add("$url 第 $attempt 次：$errText")
+                Write-LabLog "下载尝试失败 [$DisplayName]：$errText（删除 .part 并切换源）" "WARN"
+                Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue
+                [void](Register-LabDownloadSourceResult -Url $url -Success $false -ErrorText $errText)
+                $totalRetries++
+                Update-LabDownloadState -Fields @{
+                    state = "switching"; source = $url; retries = $totalRetries
+                    verified = $false; message = $errText
+                }
+                break
+            }
+
+            $kind = [string]$result.Kind
+            $errText = [string]$result.ErrorText
+            if ([string]::IsNullOrWhiteSpace($errText)) { $errText = "下载器未生成临时文件" }
+
+            if ($kind -eq "range" -and -not $rangeRetried) {
+                # 416/不支持续传：先看 .part 是否其实已完整，完整则直接验收；
+                # 否则删残片同源从头重试一次（不消耗重试次数）。
+                $rangeRetried = $true
+                if (Test-Path -LiteralPath $tempFile -PathType Leaf) {
                     $verify = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash -ExpectedPublisherPatterns $ExpectedPublisherPatterns
                     if ($verify.Valid) {
                         Move-Item -LiteralPath $tempFile -Destination $OutFile -Force -ErrorAction Stop
-                        if (Test-Path "$tempFile.aria2") { Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue }
+                        Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue
                         try { Unblock-File -LiteralPath $OutFile -ErrorAction SilentlyContinue } catch {}
-                        $sizeMB = [math]::Round($verify.SizeBytes / 1MB, 2)
-                        Write-LabLog "下载完成 [$DisplayName]：$sizeMB MB，SHA256=$($verify.Sha256)，签名=$($verify.SignatureStatus)" "OK"
+                        [void](Register-LabDownloadSourceResult -Url $url -Success $true)
+                        Write-LabLog "续传返回 416 且本地 .part 已完整校验通过 [$DisplayName]" "OK"
                         $script:LabStats.DownloadsDone++
                         $script:LabStats.LastDownloadErrors[$DisplayName] = ""
+                        Update-LabDownloadState -Fields @{
+                            state = "done"; source = $url; rateBps = [int64]$result.RateBps
+                            retries = $totalRetries; resume = $true; verified = $true
+                            bytes = [int64]$verify.SizeBytes; message = "416 后确认本地文件已完整且校验通过"
+                        }
                         return $true
                     }
-                    $attemptErrors.Add("下载后校验失败：$($verify.Reason)")
                     Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
                     Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue
-                } elseif ($attemptErrors.Count -eq 0) {
-                    $attemptErrors.Add("下载器未生成临时文件")
                 }
-            } catch {
-                $attemptErrors.Add($_.Exception.Message)
+                Write-LabLog "续传冲突（416/服务端不支持 Range），删除残片同源从头重试：$url" "WARN"
+                $attempt--
+                continue
             }
 
-            $errorText = $attemptErrors -join "；"
-            $errors.Add("$url 第 $attempt 次：$errorText")
-            Write-LabLog "下载尝试失败 [$DisplayName]：$errorText" "WARN"
-            if ($attempt -lt $RetryCount) {
-                Start-Sleep -Seconds ([math]::Min(10, 2 * $attempt))
+            $errors.Add("$url 第 $attempt 次：$errText")
+            [void](Register-LabDownloadSourceResult -Url $url -Success $false -ErrorText $errText)
+            $totalRetries++
+            if ($kind -in @("fastfail", "disk", "slow", "verify")) {
+                Write-LabLog "下载尝试失败 [$DisplayName]：$errText（$kind，快失败切换源）" "WARN"
+                Update-LabDownloadState -Fields @{
+                    state = "switching"; source = $url; rateBps = [int64]$result.RateBps
+                    retries = $totalRetries; resume = $resume; verified = $false; message = $errText
+                }
+                break
+            }
+            Write-LabLog "下载尝试失败 [$DisplayName]：$errText" "WARN"
+            if ($attempt -lt $maxAttempts) {
+                $backoff = Get-LabDownloadBackoffSec -RetryIndex ($attempt - 1)
+                Write-LabLog "可重试错误，退避 $backoff 秒后重试同源" "INFO"
+                Update-LabDownloadState -Fields @{
+                    state = "retrying"; source = $url; rateBps = [int64]$result.RateBps
+                    retries = $totalRetries; resume = $resume; verified = $false
+                    message = "$errText；退避 $backoff 秒"
+                }
+                Start-Sleep -Milliseconds ([int]($backoff * 1000))
             }
         }
         Write-LabLog "当前源不可用，切换下一个备用源：$DisplayName" "WARN"
@@ -1038,6 +1603,10 @@ function Invoke-LabDownload {
     $summary = $errors -join " | "
     $script:LabStats.LastDownloadErrors[$DisplayName] = $summary
     Write-LabLog "所有下载源均失败 [$DisplayName]：$summary" "ERROR"
+    Update-LabDownloadState -Fields @{
+        state = "failed"; retries = $totalRetries; verified = $false
+        message = "所有下载源均失败：$summary"
+    }
     return $false
 }
 

@@ -514,7 +514,7 @@ function New-LabPreRunBackup {
         }
         $manifest = [ordered]@{
             format = "LabBoostPreRunBackup"
-            version = "5.1.0"
+            version = "5.2.0"
             createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             computerName = $env:COMPUTERNAME
             userName = $env:USERNAME
@@ -569,7 +569,7 @@ function Get-LabDiagnosticData {
     }
     return [ordered]@{
         GeneratedAt       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.1.0" }
+        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.0" }
         RootDir           = $RootDir
         LogFile           = $script:LabLogFile
         BackupDirectory   = $script:LabBackupDirectory
@@ -1035,7 +1035,7 @@ function Test-LabConfigObject {
             bloatwareCleanupRounds = @(1, 5); bloatwareUninstallTimeoutSec = @(10, 600)
             junkCleanupMinAgeDays = @(1, 90)
         }
-        $knownKeys = @($boolKeys) + @($intRanges.Keys) + @("cacheDirName","toolsInstallDir","preferDomesticMirror","minFreeDiskGB","componentSha256")
+        $knownKeys = @($boolKeys) + @($intRanges.Keys) + @("cacheDirName","toolsInstallDir","preferDomesticMirror","proxyMode","minFreeDiskGB","componentSha256")
         foreach ($prop in $Candidate.settings.PSObject.Properties) {
             if ($knownKeys -notcontains $prop.Name) { $errors.Add("settings 含未知键：$($prop.Name)") }
         }
@@ -1066,6 +1066,10 @@ function Test-LabConfigObject {
         $mirrorProp = $Candidate.settings.PSObject.Properties["preferDomesticMirror"]
         if ($mirrorProp -and [string]$mirrorProp.Value -notin @("auto","true","false")) {
             $errors.Add("settings.preferDomesticMirror 只能是 auto/true/false")
+        }
+        $proxyModeProp = $Candidate.settings.PSObject.Properties["proxyMode"]
+        if ($proxyModeProp -and [string]$proxyModeProp.Value -notin @("auto","direct","proxy")) {
+            $errors.Add("settings.proxyMode 只能是 auto/direct/proxy")
         }
         $diskProp = $Candidate.settings.PSObject.Properties["minFreeDiskGB"]
         if ($diskProp -and ($diskProp.Value -is [string] -or [double]$diskProp.Value -lt 0 -or [double]$diskProp.Value -gt 1000)) {

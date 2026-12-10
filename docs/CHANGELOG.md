@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.2.0
+
+- 弹性下载引擎：多源测速排序、熔断、.part Range 续传、低速看门狗、分级重试、校验失败切源；代理感知与死代理清理、Web 代理模式切换。
+- 镜像全家桶一键切换/还原（pip/npm/GitHub/Go/Rust/Maven/Conda/HF，winget 明确跳过）；任务队列动态追加/取消排队；场景预设预览/导出导入 .labpreset.json；环境探测徽章；LAN 多文件批量上传进度速率。
+- UI：Hero 横幅呼吸灯、骨架屏、SVG 空状态、面积图 Tooltip、网络链路与下载状态可视化。零 CDN、PS5.1 兼容，未实机验证。
+
 ## 5.1.0
 
 - 必修：Web 多选课程单任务队列串行 + 状态文件/`/api/status` 实时日志；killPort 受保护白名单拒绝强杀；手机 LAN 页双向文件 + `/text` 文字剪贴板（内存 20 条，Token）。

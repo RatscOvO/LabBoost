@@ -1,4 +1,4 @@
-﻿# LabBoost v5.1.0 单文件便携包构建器（tools/ 下，默认包根为上级目录）：合并模块并内嵌 config.json，不复制第三方代码。
+﻿# LabBoost v5.2.0 单文件便携包构建器（tools/ 下，默认包根为上级目录）：合并模块并内嵌 config.json，不复制第三方代码。
 [CmdletBinding()]
 param(
     [string]$RootDir = "",
