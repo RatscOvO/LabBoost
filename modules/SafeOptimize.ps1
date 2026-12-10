@@ -65,7 +65,7 @@ function Export-LabOptimizationProfile {
     $selected = @($SelectedIds | Where-Object { $valid -contains $_ } | Select-Object -Unique)
     $profile = [ordered]@{
         format = "LabBoostOptimizationProfile"
-        version = "4.3.0"
+        version = "4.3.1"
         exportedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         selectedIds = $selected
         note = "仅保存优化项选择，不含任何密钥或激活服务器信息。"
@@ -205,22 +205,12 @@ function Get-LabJunkCleanupTargets {
 
 function Get-LabJunkFilesUnderRoot {
     param([string]$Root, [datetime]$Cutoff)
-    $files = [System.Collections.Generic.List[object]]::new()
-    $stack = [System.Collections.Generic.Stack[string]]::new()
-    $stack.Push($Root)
-    while ($stack.Count -gt 0) {
-        $dir = $stack.Pop()
-        foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
-            if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
-            if ($child.PSIsContainer) { $stack.Push($child.FullName) }
-            elseif ($child.LastWriteTime -lt $Cutoff) { $files.Add($child) }
-        }
-    }
-    return @($files)
+    # 复用 Core 非穿透遍历（不进入重解析点目录）。
+    return @(Get-LabItemsUnderRoot -Root $Root -FilesOnly | Where-Object { $_.LastWriteTime -lt $Cutoff })
 }
 
 function Invoke-LabJunkCleanup {
-    param($Config, [switch]$Confirmed, [switch]$ScanOnly)
+    param($Config, [switch]$Confirmed, [switch]$ScanOnly, [switch]$IncludeSystemTemp, [switch]$NonInteractive)
     $minAgeDays = 1
     if ($Config -and $Config.settings -and $null -ne $Config.settings.junkCleanupMinAgeDays) {
         $rawAge = $Config.settings.junkCleanupMinAgeDays
@@ -259,13 +249,19 @@ function Invoke-LabJunkCleanup {
         [void](Add-LabItemResult -Category "垃圾清理" -Name "过期临时文件清理" -Status "Skipped" -Reason "用户未确认")
         return [PSCustomObject]@{ Status="Skipped"; Reason="未确认" }
     }
-    # 系统 Temp 单独确认：管理员运行可能删其他用户/服务临时文件，-Yes 也不绕过。
-    $includeSystemTemp = $true
+    # 系统 Temp 单独确认：管理员运行可能删其他用户/服务临时文件。
+    # 非交互（-Yes）时绝不 Read-Host 卡死：默认跳过系统 Temp，
+    # 只有显式 -IncludeSystemTemp 才一并清理；交互时仍逐项确认。
+    $includeSystemTemp = [bool]$IncludeSystemTemp
     $systemEntries = @($plan | Where-Object { $_.IsSystemTemp -and $_.Files.Count -gt 0 })
-    if ($systemEntries.Count -gt 0) {
-        $sysAnswer = Read-Host "  其中含系统 Temp（$($systemEntries[0].Path)），可能含其他用户/服务临时文件。输入 Y 才一并清理，直接回车跳过系统 Temp"
-        $includeSystemTemp = ($sysAnswer -match '^[Yy](es)?$')
-        if (-not $includeSystemTemp) { Write-LabLog "已跳过系统 Temp 清理" "INFO" }
+    if ($systemEntries.Count -gt 0 -and -not $IncludeSystemTemp) {
+        if ($NonInteractive -or $Confirmed) {
+            Write-LabLog "非交互模式默认跳过系统 Temp 清理（需显式 -IncludeSystemTemp）" "INFO"
+        } else {
+            $sysAnswer = Read-Host "  其中含系统 Temp（$($systemEntries[0].Path)），可能含其他用户/服务临时文件。输入 Y 才一并清理，直接回车跳过系统 Temp"
+            $includeSystemTemp = ($sysAnswer -match '^[Yy](es)?$')
+            if (-not $includeSystemTemp) { Write-LabLog "已跳过系统 Temp 清理" "INFO" }
+        }
     }
     $freed = [int64]0; $deleted = 0; $skipped = 0; $index = 0
     $workItems = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -559,7 +555,7 @@ function Save-LabActivationBackup {
     $status = Get-LabActivationStatus
     $backup = [ordered]@{
         format = "LabBoostActivationBackup"
-        version = "4.3.0"
+        version = "4.3.1"
         createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         computerName = $env:COMPUTERNAME
         target = if ($IsOffice) { "Office" } else { "Windows" }

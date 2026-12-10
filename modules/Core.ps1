@@ -41,6 +41,82 @@ try {
     } catch {}
 } catch {}
 
+
+# --- 终端 UI：Win10 conhost 兼容。优先开启 ANSI VT 24-bit 色，失败回退 ConsoleColor。
+# 不使用 Emoji（conhost 默认字体会显示为方框），统一语义徽章 [OK]/[WARN]/[ERR]/[SKIP]/[>>]。
+$script:LabVtEnabled = $null
+function Enable-LabVirtualTerminal {
+    if ($null -ne $script:LabVtEnabled) { return $script:LabVtEnabled }
+    $script:LabVtEnabled = $false
+    try {
+        if (-not ("LabBoost.ConsoleNative" -as [type])) {
+            Add-Type -Namespace LabBoost -Name ConsoleNative -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+public static extern System.IntPtr GetStdHandle(int nStdHandle);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+public static extern bool GetConsoleMode(System.IntPtr hConsoleHandle, out uint lpMode);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMode);
+"@ -ErrorAction Stop
+        }
+        $handle = [LabBoost.ConsoleNative]::GetStdHandle(-11)
+        $mode = [uint32]0
+        if ([LabBoost.ConsoleNative]::GetConsoleMode($handle, [ref]$mode)) {
+            # ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+            if ([LabBoost.ConsoleNative]::SetConsoleMode($handle, ($mode -bor 0x0004))) {
+                $script:LabVtEnabled = $true
+            }
+        }
+    } catch { $script:LabVtEnabled = $false }
+    return $script:LabVtEnabled
+}
+function Write-LabBadge {
+    param([string]$Badge, [string]$Message, [string]$AnsiColor = "56;189;248", [string]$FallbackColor = "Cyan")
+    if (Enable-LabVirtualTerminal) {
+        $esc = [char]27
+        Write-Host ("  $esc[38;2;${AnsiColor}m[$Badge]$esc[0m $Message")
+    } else {
+        Write-Host "  [$Badge] " -ForegroundColor $FallbackColor -NoNewline
+        Write-Host $Message -ForegroundColor Gray
+    }
+}
+function Write-LabSectionBox {
+    param([string]$Title, [string[]]$Lines)
+    Write-Host ("  ┌─ " + $Title) -ForegroundColor DarkGray
+    foreach ($line in $Lines) { Write-Host ("  │ " + $line) -ForegroundColor Gray }
+    Write-Host "  └─" -ForegroundColor DarkGray
+}
+function Get-LabItemsUnderRoot {
+    # 非穿透遍历：手动栈枚举，绝不进入重解析点（Junction/Symlink）目录。
+    # -IncludeReparseItems 时把重解析点本身列出（供摘除链接），但仍不进入其目标。
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [switch]$FilesOnly,
+        [switch]$IncludeReparseItems
+    )
+    $items = [System.Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @($items) }
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($Root)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+            $isReparse = [bool]($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+            if ($isReparse) {
+                if ($IncludeReparseItems) { $items.Add($child) }
+                continue
+            }
+            if ($child.PSIsContainer) {
+                if (-not $FilesOnly) { $items.Add($child) }
+                $stack.Push($child.FullName)
+            } else {
+                $items.Add($child)
+            }
+        }
+    }
+    return @($items)
+}
+
 function Initialize-LabLogger {
     param([string]$RootDir)
     $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -96,15 +172,14 @@ function Write-LabLog {
     }
 
     switch ($Level) {
-        "INFO"  { Write-Host "  [i] " -ForegroundColor Cyan -NoNewline; Write-Host $Message -ForegroundColor Gray }
-        "OK"    { Write-Host "  [+] " -ForegroundColor Green -NoNewline; Write-Host $Message -ForegroundColor White }
-        "WARN"  { Write-Host "  [!] " -ForegroundColor Yellow -NoNewline; Write-Host $Message -ForegroundColor Yellow }
-        "ERROR" { Write-Host "  [X] " -ForegroundColor Red -NoNewline; Write-Host $Message -ForegroundColor Red }
+        "INFO"  { Write-LabBadge -Badge ">>" -Message $Message -AnsiColor "56;189;248" -FallbackColor "Cyan" }
+        "OK"    { Write-LabBadge -Badge "OK" -Message $Message -AnsiColor "52;211;153" -FallbackColor "Green" }
+        "WARN"  { Write-LabBadge -Badge "WARN" -Message $Message -AnsiColor "251;191;36" -FallbackColor "Yellow" }
+        "ERROR" { Write-LabBadge -Badge "ERR" -Message $Message -AnsiColor "248;113;113" -FallbackColor "Red" }
         "STEP"  {
             Write-Host ""
-            Write-Host "  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" -ForegroundColor DarkCyan
-            Write-Host "  >> $Message" -ForegroundColor Cyan
-            Write-Host "  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" -ForegroundColor DarkCyan
+            Write-Host "  ────────────────────────────────────────────────────────────────" -ForegroundColor DarkGray
+            Write-LabBadge -Badge ">>" -Message $Message -AnsiColor "56;189;248" -FallbackColor "Cyan"
         }
         "DEBUG" { }
     }
@@ -113,37 +188,17 @@ function Write-LabLog {
 function Show-LabBanner {
     param([string]$Version = "1.0.0", [bool]$IsAdmin = $false, [string]$CacheDir = "")
     Clear-Host
-    $banner = @"
-   ██╗      █████╗ ██████╗ ██████╗  ██████╗  ██████╗ ███████╗████████╗
-   ██║     ██╔══██╗██╔══██╗██╔══██╗██╔═══██╗██╔═══██╗██╔════╝╚══██╔══╝
-   ██║     ███████║██████╔╝██████╔╝██║   ██║██║   ██║███████╗   ██║   
-   ██║     ██╔══██║██╔══██╗██╔══██╗██║   ██║██║   ██║╚════██║   ██║   
-   ███████╗██║  ██║██████╔╝██████╔╝╚██████╔╝╚██████╔╝███████║   ██║   
-   ╚══════╝╚═╝  ╚═╝╚═════╝ ╚═════╝  ╚═════╝  ╚═════╝ ╚══════╝   ╚═╝   
-"@
-    Write-Host $banner -ForegroundColor Cyan
-    Write-Host "   ⚡ 机房实训一键武装神器 v$Version  |  镜像测速 · DNS竞速 · 缓存秒装 · 深度调优 ⚡" -ForegroundColor Yellow
-    Write-Host "   ────────────────────────────────────────────────────────────────────────" -ForegroundColor DarkGray
-
-    $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-    $osCaption = if ($osInfo) { $osInfo.Caption.Trim() } else { "Windows" }
     $osBuild = [System.Environment]::OSVersion.Version.Build
-    $adminText = if ($IsAdmin) { "管理员 (满血权限)" } else { "标准用户 (受限模式)" }
-    $adminColor = if ($IsAdmin) { "Green" } else { "Yellow" }
-
-    Write-Host "   系统环境 : " -ForegroundColor DarkGray -NoNewline
-    Write-Host "$osCaption (Build $osBuild)" -ForegroundColor White -NoNewline
-    Write-Host "   |   当前权限 : " -ForegroundColor DarkGray -NoNewline
-    Write-Host $adminText -ForegroundColor $adminColor
-
+    $osName = if ($osBuild -ge 22000) { "Windows 11" } elseif ($osBuild -ge 10240) { "Windows 10" } else { "Windows" }
+    $adminText = if ($IsAdmin) { "管理员" } else { "标准用户" }
     $cacheCount = 0
     if ($CacheDir -and (Test-Path $CacheDir)) {
         $cacheCount = @(Get-ChildItem -Path $CacheDir -File -ErrorAction SilentlyContinue).Count
     }
-    Write-Host "   缓存目录 : " -ForegroundColor DarkGray -NoNewline
-    Write-Host "$CacheDir " -ForegroundColor White -NoNewline
-    Write-Host "(已有 $cacheCount 个离线缓存包)" -ForegroundColor DarkCyan
-    Write-Host "   ────────────────────────────────────────────────────────────────────────" -ForegroundColor DarkGray
+    Write-Host "  ┌──────────────────────────────────────────────────────────────┐" -ForegroundColor DarkGray
+    Write-Host ("  │ LabBoost v$Version | $osName (Build $osBuild) | 权限: $adminText | 缓存: $cacheCount 个") -ForegroundColor Gray
+    Write-Host "  │ 机房可靠性 / 系统修复 / 安全优化（首次使用建议先 -DryRun）" -ForegroundColor DarkGray
+    Write-Host "  └──────────────────────────────────────────────────────────────┘" -ForegroundColor DarkGray
 }
 
 function Format-DisplayPadRight {
@@ -726,7 +781,7 @@ function Show-LabSummary {
     $summaryLines = [System.Collections.Generic.List[string]]::new()
     $summaryLines.Add("")
     $summaryLines.Add("  ══════════════════════════════════════════════════════════════════════")
-    $summaryLines.Add("                    ⚡ LabBoost 机房武装完成报告 ⚡")
+    $summaryLines.Add("                     LabBoost 机房武装完成报告 ")
     $summaryLines.Add("  ──────────────────────────────────────────────────────────────────────")
     $summaryLines.Add("   总计耗时   : $elapsedStr")
     $summaryLines.Add("   下载线路   : $mirrorMode")

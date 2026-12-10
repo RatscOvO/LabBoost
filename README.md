@@ -1,6 +1,6 @@
-# LabBoost v4.3 — 学校机房可靠性、系统修复与安全优化版
+# LabBoost v4.3.1 — 学校机房可靠性、系统修复与安全优化版
 
-LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。v4.3 的重点是修复 v4.2 审查报告的 14 项阻断问题：**删除/卸载/下载信任闸门、DryRun 全局闸门、确认拆分、白名单优先、备份 fail-closed**。
+LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。v4.3 修复了 v4.2 审查报告的 14 项阻断问题；v4.3.1 修复二阶段审查问题：**UAC 提权参数传递、注册表备份空格键名、下载哈希钉死、备份闸门拆分、非穿透遍历、局域网秒传鉴权**，并做克制的终端/报告 UI 改造（去 Emoji、[OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章、ANSI VT 配色失败回退、HTML 报告 KPI 卡片）。
 
 > 设计理念参考了公开项目 Win11Debloat、Sophia Script、lab-setup 的克制、配置导入导出、可恢复、模块化、版本适配、DryRun、校验和与失败退出码思路；未复制其代码。
 >
@@ -18,7 +18,7 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 
 - `一键启动-机房武装神器.bat`：交互菜单；固定 Windows PowerShell 5.1，提权取消与提权后失败严格区分，不会把流水线跑两遍。
 - `全自动一键运行.bat`：全自动，先打印破坏清单并要求确认（传 `--yes` 才跳过该确认）。
-- `幽灵模式-装完自动销毁.bat`：确认文案涵盖流水线范围与自毁；完成后自毁，默认先把日志/报告复制到桌面。
+- `幽灵模式-装完自动销毁.bat`：确认文案涵盖流水线范围与自毁；完成后自毁（跳过 pause 并切到 TEMP 避免锁目录），默认先把日志/报告复制到桌面。
 - `一键导出最简便携包.bat`：导出完整程序包；缺文件会明确失败，不生成残缺包。
 
 ```powershell
@@ -41,10 +41,10 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 
 ## 下载信任（重要）
 
-- 签名类安装包（VC++/ .NET / WebView2 / VS Code / 7-Zip / Git / Everything）除 Authenticode 有效外，还强制校验签名发布者与期望名单匹配。
-- ZIP 类组件（aria2、JetBrains Mono、Snipaste、TrafficMonitor）已钉死版本。**本仓库未内置无法联网核实的 SHA256，也不编造哈希。** 自动执行/安装/启动/入 PATH 前必须满足其一：
-  1. 在 `config.json` 的 `settings.componentSha256.<组件id>` 填入从官方渠道核对的该版本 ZIP 的 SHA256；或
-  2. 解压出的内含 exe 带有效签名且发布者匹配（字体包无 exe，只能走哈希）。
+- 签名类安装包（VC++/ .NET / WebView2 / VS Code / Git / Everything）除 Authenticode 有效外，还强制校验签名发布者与期望名单匹配。
+- **7-Zip 官方安装包无 Authenticode 签名**，因此钉死 24.09 版并在 `componentSha256.7zip` 内置其 SHA256 作为信任锚；哈希被清空时拒绝执行（fail-closed）。
+- ZIP 类组件（aria2 1.37.0、JetBrains Mono 2.304、Snipaste 2.11.3、TrafficMonitor V1.85.1）已钉死版本，`componentSha256` 已填入经 winget/Homebrew 官方清单核对的 SHA256（不编造哈希；上游未自行发布 checksum 的已在 CHANGELOG 注明来源）。仍保留内含 exe 签名+发布者作为备选信任锚。
+- 开发包（uv/Node/JDK/Maven/w64devkit）接入校验：uv 取官方 `.sha256`、Node 取官方 `SHASUMS256.txt`、JDK 取 Adoptium `.sha256.txt`、Maven 取 Apache 官方 `.sha512`、w64devkit 钉死 v2.12.0 内置哈希；取不到校验哈希时拒绝下载执行。`componentSha256.dev_*` 可覆盖为钉死哈希。
 - 两者都不满足时，组件只下载不执行，并明确提示补哈希；第三方 GitHub 代理只作传输，信任锚是哈希/签名。预置的 aria2c 同样要过信任校验才激活。
 
 ## v4.2 安全优化中心（v4.3 已接线）
@@ -56,7 +56,7 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 ```powershell
 .\LabBoost.ps1 -SafeOptimize          # 安全优化只检查
 .\LabBoost.ps1 -AppxInventory         # Appx 清单
-.\LabBoost.ps1 -JunkCleanup           # 垃圾清理（黄项，需确认；系统 Temp 另行确认）
+.\LabBoost.ps1 -JunkCleanup           # 垃圾清理（黄项，需确认；-Yes 非交互默认跳过系统 Temp，-IncludeSystemTemp 才包含）
 .\LabBoost.ps1 -ServicePlan           # 服务项清单
 .\LabBoost.ps1 -ExportOptProfile .\opt-profile.json
 .\LabBoost.ps1 -ImportOptProfile .\opt-profile.json
@@ -76,7 +76,7 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 - **卸载串校验**：拒绝 rundll32/cmd/powershell/mshta 等解释器型卸载串；卸载器须位于该软件 InstallLocation 内或带有效签名。
 - **白名单优先联合判定**：名称+发布者+安装路径联合判定，补齐 Ruijie/Seewo/iNode/eNSP/Packet Tracer/Docker/QEMU/WSL/Microsoft 365 等教学/认证/VM 保护；浏览器劫持域名正则收窄，学校 `nav.*.edu.cn` 不再误判，HKLM 策略需 `-ConfirmHighRisk`。
 - **环境清理与选择绑定**：无选中目标整段跳过；编号点名只删点名软件。
-- **备份 fail-closed**：运行前备份未完全成功且未用 `-Yes` 接受风险时，破坏性步骤跳过。备份带 `backup_manifest.json`（文件哈希/机器/未备份项清单）；恢复只恢复清单内哈希匹配的文件，恢复前先快照当前状态；注册表 `.reg` 导入是合并而非回滚。
+- **备份 fail-closed**：运行前备份未完全成功时破坏性步骤跳过；`-Yes` 不再绕过该闸门，必须显式加独立开关 `-AllowContinueWithoutBackup` 才接受无备份继续。交互菜单 [C]/[R]/[3] 同样先查备份状态。备份带 `backup_manifest.json`（文件哈希/机器/未备份项清单）；恢复只恢复清单内哈希匹配的文件，恢复前先快照当前状态；注册表 `.reg` 导入是合并而非回滚。
 - **配置 schema**：导入前完整校验类型/范围/正则/DNS/工具目录/扩展 ID，展示关键 diff 并确认。
 - **BAT**：固定 PS5.1、标题与新开关转发、路径参数带引号、相对路径以脚本目录为基准、不信任预置环境变量参数。
 - **全自动逐步隔离**：预检、备份、清理、镜像、校园网、安装、系统修复、优化、安全优化只检查、报告、体检分别记录成功/跳过/失败/未执行及原因；未执行计入退出码 `2`。
@@ -112,6 +112,14 @@ LabBoost\
 └── dist\     Build-Portable 生成单文件版
 ```
 
+## 局域网秒传
+
+菜单 [6] 工具箱内启动：只共享桌面 `LabDrop_共享目录`（不再暴露整个桌面），URL 带随机 6 位 token 鉴权，上传上限 500MB、重名自动编号不覆盖，下载分块流式传输。token 只显示在本机控制台，勿转发给无关人员。
+
+## 许可证与 CI
+
+MIT License（见 `LICENSE`）。GitHub Actions（`.github/workflows/ci.yml`，windows-latest）用 Windows PowerShell 5.1 解析全部脚本、跑 `tests/Test-LabBoostStatic.ps1` 并构建单文件版再解析校验。
+
 单文件版：
 
 ```powershell
@@ -121,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File .\dist\LabBoost-AllInOne.ps1 -DryRun
 
 ## 已知限制与实机测试
 
-本版本已做静态验证，但**未在 Windows 实机验证**。请先在可还原的测试机运行 `-DryRun`，再测试：`-Auto`（不带 `-Yes`）、SafeOptimize 各入口、服务备份还原、管理员/标准用户、校园网认证前后、代理/PAC、慢速断网与坏缓存、360/2345 驱动保护、教学软件白名单、MEDIUM 跳过与确认清理、中文/空格路径、幽灵日志保留、单文件版与便携包导出、系统修复确认、驱动异常报告、运行库补齐、网络恢复、ZIP 组件补哈希后安装。
+本版本已做静态验证，但**未在 Windows 实机验证**。请先在可还原的测试机运行 `-DryRun`，再测试：`-Auto`（不带 `-Yes`）、SafeOptimize 各入口、服务备份还原、管理员/标准用户、校园网认证前后、代理/PAC、慢速断网与坏缓存、360/2345 驱动保护、教学软件白名单、MEDIUM 跳过与确认清理、中文/空格路径、幽灵日志保留、单文件版与便携包导出、系统修复确认、驱动异常报告、运行库补齐、网络恢复、UAC 提权后参数传递、注册表备份完整性、局域网秒传 token、备份闸门开关。
 
 静态测试：
 

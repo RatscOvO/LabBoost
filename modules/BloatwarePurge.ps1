@@ -30,7 +30,7 @@ function Get-DirectorySizeBytes {
         return [int64]0
     }
     try {
-        $sum = (Get-ChildItem -LiteralPath $Path -File -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        $sum = (Get-LabItemsUnderRoot -Root $Path -FilesOnly | Measure-Object -Property Length -Sum).Sum
         if ($null -eq $sum) { return [int64]0 }
         return [int64]$sum
     } catch {
@@ -462,7 +462,7 @@ function Get-BloatwareAuditReport {
     }
     foreach ($e in $allNonProtected) {
         if ($e.InstallDateRaw -match '^\d{8}$' -and $dateCountMap[$e.InstallDateRaw] -ge 3) {
-            $e.Category = "$($e.Category) [⛓ 同日扎堆疑似捆绑]"
+            $e.Category = "$($e.Category) [ 同日扎堆疑似捆绑]"
         }
         if ($e.Level -in @("HIGH", "MEDIUM")) {
             $riskApps.Add($e)
@@ -621,7 +621,7 @@ function Get-BloatwareAuditReport {
         foreach ($bd in $browserShortcutScanDirs) {
             $isStartMenu = ($bd -match 'Start Menu\\Programs')
             $lnkFiles = if ($isStartMenu) {
-                Get-ChildItem -Path $bd -Filter "*.lnk" -File -Recurse -ErrorAction SilentlyContinue
+                @(Get-LabItemsUnderRoot -Root $bd -FilesOnly | Where-Object { $_.Extension -ieq ".lnk" })
             } else {
                 Get-ChildItem -Path $bd -Filter "*.lnk" -File -ErrorAction SilentlyContinue
             }
@@ -854,7 +854,7 @@ function Remove-DirectoryForceWithTrash {
     $target = $check.NormalizedPath
     try {
         # 先只摘除内部重解析点链接本身，绝不穿透到链接目标。
-        foreach ($link in @(Get-ChildItem -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue |
+        foreach ($link in @(Get-LabItemsUnderRoot -Root $target -IncludeReparseItems |
             Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })) {
             try {
                 if ($link.PSIsContainer) { [System.IO.Directory]::Delete($link.FullName, $false) }
@@ -871,7 +871,7 @@ function Remove-DirectoryForceWithTrash {
         if (Test-Path -LiteralPath $target) {
             $trashDir = Join-Path $env:TEMP "labboost_trash"
             if (-not (Test-Path -LiteralPath $trashDir)) { New-Item -ItemType Directory -Path $trashDir -Force | Out-Null }
-            $lockedFiles = Get-ChildItem -LiteralPath $target -File -Recurse -Force -ErrorAction SilentlyContinue
+            $lockedFiles = Get-LabItemsUnderRoot -Root $target -FilesOnly
             foreach ($lf in $lockedFiles) {
                 if ($lf.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
                 try {
@@ -1266,7 +1266,7 @@ function Invoke-SoftDebloatKeepApps {
 
         foreach ($dir in $imeSearchDirs) {
             foreach ($targetExe in $imePopExes) {
-                Get-ChildItem -Path $dir -Filter $targetExe -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+                Get-LabItemsUnderRoot -Root $dir -FilesOnly | Where-Object { $_.Name -ieq $targetExe } | ForEach-Object {
                     try {
                         Rename-Item -Path $_.FullName -NewName ($_.Name + ".bak_labboost") -Force -ErrorAction Stop
                         Write-LabLog "已温和禁用输入法新闻弹窗模块: $($_.Name)（保留正常打字）" "OK"
@@ -1324,7 +1324,7 @@ function Enable-BloatwareIfeoShield {
     }
 
     if ($count -gt 0) {
-        Write-LabLog "🛡️ 内核级 IFEO 流氓免疫护盾已开启：已为 $count 个纯流氓/广告弹窗程序建立零弹窗静默拦截！" "OK"
+        Write-LabLog "[OK]  内核级 IFEO 流氓免疫护盾已开启：已为 $count 个纯流氓/广告弹窗程序建立零弹窗静默拦截！" "OK"
         $script:LabStats.OptimizationsDone.Add("IFEO流氓免疫护盾(${count}项)")
     }
     return $count
@@ -1387,9 +1387,9 @@ function Show-BloatwareAppTable {
         }
         $shown++
         $tag = switch ($app.Level) {
-            "HIGH"   { "🔴高危流氓" }
-            "MEDIUM" { "🟡疑似换皮" }
-            default  { "⚪普通三方" }
+            "HIGH"   { "[ERR]高危流氓" }
+            "MEDIUM" { "[WARN]疑似换皮" }
+            default  { "[SKIP]普通三方" }
         }
         $tagColor = switch ($app.Level) {
             "HIGH"   { "Red" }
@@ -1502,6 +1502,13 @@ function Invoke-BloatwareCleanPass {
         foreach ($folder in @($Report.WildFolders)) {
             try {
                 if (Test-Path $folder.FullPath) {
+                    # 先过删除范围校验再杀进程：校验不过的目录连进程都不动。
+                    $wildCheck = Test-LabSafeDeleteDirectory -TargetDir $folder.FullPath -OwnerName ([string]$folder.Name)
+                    if (-not $wildCheck.Allowed) {
+                        Write-LabLog "野生目录未通过删除校验，跳过杀进程与删除：$($wildCheck.Reason)" "WARN"
+                        [void](Add-LabItemResult -Category "流氓清理" -Name "野生目录 $($folder.FullPath)" -Status "Residual" -Reason $wildCheck.Reason)
+                        continue
+                    }
                     [void](Stop-ProcessesInDirectory -InstallDir $folder.FullPath)
                     $usedTrash = $false
                     $freed = Remove-DirectoryForceWithTrash -TargetDir $folder.FullPath -UsedTrashRef ([ref]$usedTrash) -OwnerName ([string]$folder.Name)

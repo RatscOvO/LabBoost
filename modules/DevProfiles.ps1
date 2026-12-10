@@ -4,6 +4,26 @@
 # + 全栈国内镜像一键大换源器 (PyPI/uv/Conda/npm/Maven/Go/Rust)
 # ==============================================================================
 
+
+function Get-LabRemoteChecksum {
+    # 从官方 checksum/digest 文本中提取哈希；取不到返回空字符串，绝不编造。
+    param([string[]]$Urls, [int]$HexLength = 64)
+    foreach ($u in @($Urls)) {
+        if ([string]::IsNullOrWhiteSpace($u)) { continue }
+        try {
+            $txt = Get-HttpText -Url $u -TimeoutSec 10
+            if ($txt -and $txt -match ("([0-9a-fA-F]{" + $HexLength + "})")) { return $Matches[1].ToUpperInvariant() }
+        } catch {}
+    }
+    return ""
+}
+function Get-LabDevExpectedSha256 {
+    param($Config, [string]$Id, [string[]]$ChecksumUrls = @())
+    $pinned = Get-LabComponentSha256 -Config $Config -Id $Id
+    if ($pinned) { return $pinned }
+    return (Get-LabRemoteChecksum -Urls $ChecksumUrls -HexLength 64)
+}
+
 function Set-LabEnvVarSafe {
     param(
         [string]$Name,
@@ -201,8 +221,12 @@ function Install-DevProfilePythonUv {
     $pkg = Join-Path $CacheDir "dev-uv-x64.zip"
     $rawUrl = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip"
     $urls = Expand-GitHubMirrorUrls -RawGitHubUrl $rawUrl -MirrorContext $MirrorContext
-
-    $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName "Python uv 极速包管理器" -MinSizeBytes 5000000 -TimeoutSec $timeoutSec -RetryCount $retryCount
+    $uvHash = Get-LabDevExpectedSha256 -Config $Config -Id "dev_uv" -ChecksumUrls @(Expand-GitHubMirrorUrls -RawGitHubUrl ($rawUrl + ".sha256") -MirrorContext $MirrorContext)
+    if (-not $uvHash) {
+        [void](Add-LabItemResult -Category "开发环境" -Name "Python uv 开发包" -Status "Failed" -Reason "无法从官方 .sha256 取得校验哈希且未配置 componentSha256.dev_uv，拒绝下载执行（fail-closed）")
+        return $false
+    }
+    $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName "Python uv 极速包管理器" -MinSizeBytes 5000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -ExpectedSha256 $uvHash
     if (-not $ok) {
         [void](Add-LabItemResult -Category "开发环境" -Name "Python uv 开发包" -Status "Failed" -Reason "下载、解压或部署失败，详见日志")
         return $false
@@ -253,18 +277,21 @@ function Install-DevProfileNodeLts {
 
     $urls = [System.Collections.Generic.List[string]]::new()
     $expectedNodeHash = ""
-    try {
-        $shaTxt = Get-HttpText -Url "https://npmmirror.com/mirrors/node/latest-v22.x/SHASUMS256.txt" -TimeoutSec 10
-        if ($shaTxt -and $shaTxt -match '([0-9a-fA-F]{64})\s+node-(v22\.\d+\.\d+)-win-x64\.zip') {
-            $expectedNodeHash = $Matches[1]
-            $ver = $Matches[2]
-            $urls.Add("https://npmmirror.com/mirrors/node/latest-v22.x/node-$ver-win-x64.zip")
-            $urls.Add("https://nodejs.org/dist/latest-v22.x/node-$ver-win-x64.zip")
-        }
-    } catch {}
-    if ($urls.Count -eq 0) {
-        $urls.Add("https://npmmirror.com/mirrors/node/v22.14.0/node-v22.14.0-win-x64.zip")
-        $urls.Add("https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip")
+    foreach ($shaBase in @("https://nodejs.org/dist/latest-v22.x", "https://npmmirror.com/mirrors/node/latest-v22.x")) {
+        try {
+            $shaTxt = Get-HttpText -Url "$shaBase/SHASUMS256.txt" -TimeoutSec 10
+            if ($shaTxt -and $shaTxt -match '([0-9a-fA-F]{64})\s+node-(v22\.\d+\.\d+)-win-x64\.zip') {
+                $expectedNodeHash = $Matches[1]
+                $ver = $Matches[2]
+                $urls.Add("https://npmmirror.com/mirrors/node/latest-v22.x/node-$ver-win-x64.zip")
+                $urls.Add("https://nodejs.org/dist/latest-v22.x/node-$ver-win-x64.zip")
+                break
+            }
+        } catch {}
+    }
+    if (-not $expectedNodeHash) {
+        [void](Add-LabItemResult -Category "开发环境" -Name "Node.js LTS v22 开发包" -Status "Failed" -Reason "无法取得官方 SHASUMS256 校验哈希，拒绝下载执行（fail-closed）")
+        return $false
     }
 
     $pkg = Join-Path $CacheDir "dev-node-v22-win-x64.zip"
@@ -330,23 +357,18 @@ function Install-DevProfileCppW64Devkit {
     $timeoutSec = if ($Config.settings.downloadTimeoutSec) { [int]$Config.settings.downloadTimeoutSec } else { 240 }
     $retryCount = if ($Config.settings.downloadRetryCount) { [int]$Config.settings.downloadRetryCount } else { 2 }
 
+    # 钉死 v2.12.0 与 config componentSha256.dev_w64devkit 对应，不再追 latest。
     $rawUrl = "https://github.com/skeeto/w64devkit/releases/download/v2.12.0/w64devkit-x64-2.12.0.7z.exe"
-    try {
-        $rel = Get-HttpJson -Url "https://api.github.com/repos/skeeto/w64devkit/releases/latest" -TimeoutSec 8
-        if ($rel -and $rel.assets) {
-            $asset = $rel.assets | Where-Object { $_.name -match '^w64devkit-x64-.*\.7z\.exe$' } | Select-Object -First 1
-            if (-not $asset) {
-                $asset = $rel.assets | Where-Object { $_.name -match '^w64devkit-x64-.*\.zip$' } | Select-Object -First 1
-            }
-            if ($asset -and $asset.browser_download_url) { $rawUrl = $asset.browser_download_url }
-        }
-    } catch {}
-
     $isZip = ($rawUrl -match '\.zip$')
     $pkg = if ($isZip) { Join-Path $CacheDir "dev-w64devkit-x64.zip" } else { Join-Path $CacheDir "dev-w64devkit-x64.7z.exe" }
     $urls = Expand-GitHubMirrorUrls -RawGitHubUrl $rawUrl -MirrorContext $MirrorContext
 
-    $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName "C/C++ w64devkit (GCC/G++/GDB)" -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount
+    $w64Hash = Get-LabComponentSha256 -Config $Config -Id "dev_w64devkit"
+    if (-not $w64Hash) {
+        [void](Add-LabItemResult -Category "开发环境" -Name "C/C++ w64devkit 套件" -Status "Failed" -Reason "未配置 componentSha256.dev_w64devkit，拒绝下载执行（fail-closed）")
+        return $false
+    }
+    $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName "C/C++ w64devkit (GCC/G++/GDB)" -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -ExpectedSha256 $w64Hash
     if (-not $ok) {
         [void](Add-LabItemResult -Category "开发环境" -Name "C/C++ w64devkit 套件" -Status "Failed" -Reason "下载、解压或部署失败，详见日志")
         return $false
@@ -420,7 +442,13 @@ function Install-DevProfileJavaMaven {
     $jdkUrls.Add("https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse")
 
     $jdkPkg = Join-Path $CacheDir "dev-openjdk21-x64.zip"
-    if (Invoke-LabDownload -Urls $jdkUrls.ToArray() -OutFile $jdkPkg -DisplayName "Adoptium OpenJDK 21 (x64)" -MinSizeBytes 100000000 -TimeoutSec $timeoutSec -RetryCount $retryCount) {
+    $jdkChecksumUrls = [System.Collections.Generic.List[string]]::new()
+    foreach ($ju in $jdkUrls) { if ($ju -like "*.zip") { $jdkChecksumUrls.Add($ju + ".sha256.txt") } }
+    $jdkChecksumUrls.Add("https://api.adoptium.net/v3/checksum/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse")
+    $jdkHash = Get-LabDevExpectedSha256 -Config $Config -Id "dev_openjdk21" -ChecksumUrls $jdkChecksumUrls.ToArray()
+    if (-not $jdkHash) {
+        [void](Add-LabItemResult -Category "开发环境" -Name "Adoptium OpenJDK 21" -Status "Failed" -Reason "无法取得官方 SHA256 且未配置 componentSha256.dev_openjdk21，拒绝下载执行（fail-closed）")
+    } elseif (Invoke-LabDownload -Urls $jdkUrls.ToArray() -OutFile $jdkPkg -DisplayName "Adoptium OpenJDK 21 (x64)" -MinSizeBytes 100000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -ExpectedSha256 $jdkHash) {
         try {
             $tmpJdk = Join-Path $CacheDir "_tmp_jdk21"
             if (Test-Path $tmpJdk) { Remove-Item $tmpJdk -Recurse -Force -ErrorAction SilentlyContinue }
@@ -470,7 +498,15 @@ function Install-DevProfileJavaMaven {
     $mvnUrls.Add("https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.zip")
 
     $mvnPkg = Join-Path $CacheDir "dev-maven3-bin.zip"
-    if (Invoke-LabDownload -Urls $mvnUrls.ToArray() -OutFile $mvnPkg -DisplayName "Apache Maven 3.9.x" -MinSizeBytes 5000000 -TimeoutSec $timeoutSec -RetryCount $retryCount) {
+    $mvnSha256 = Get-LabComponentSha256 -Config $Config -Id "dev_maven"
+    $mvnSha512 = ""
+    if (-not $mvnSha256) {
+        $mvnSha512 = Get-LabRemoteChecksum -Urls @($mvnUrls.ToArray() | ForEach-Object { $_ + ".sha512" }) -HexLength 128
+    }
+    if (-not $mvnSha256 -and -not $mvnSha512) {
+        [void](Add-LabItemResult -Category "开发环境" -Name "Apache Maven 3.9" -Status "Failed" -Reason "无法取得 Apache 官方 SHA512 且未配置 componentSha256.dev_maven，拒绝下载执行（fail-closed）")
+    } elseif ((Invoke-LabDownload -Urls $mvnUrls.ToArray() -OutFile $mvnPkg -DisplayName "Apache Maven 3.9.x" -MinSizeBytes 5000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -ExpectedSha256 $mvnSha256) -and
+        (-not $mvnSha512 -or (Get-FileHash -LiteralPath $mvnPkg -Algorithm SHA512 -ErrorAction SilentlyContinue).Hash -ieq $mvnSha512)) {
         try {
             $tmpMvn = Join-Path $CacheDir "_tmp_maven"
             if (Test-Path $tmpMvn) { Remove-Item $tmpMvn -Recurse -Force -ErrorAction SilentlyContinue }
@@ -530,13 +566,13 @@ function Show-DevProfilesMenu {
         $hasJava = [bool](Get-Command "java.exe" -ErrorAction SilentlyContinue)
         $hasMvn  = [bool](Get-Command "mvn.cmd" -ErrorAction SilentlyContinue)
 
-        $stUv   = if ($hasUv)   { "[●已装]" } else { "[○未装]" }
-        $stNode = if ($hasNode) { "[●已装]" } else { "[○未装]" }
-        $stGcc  = if ($hasGcc)  { "[●已装]" } else { "[○未装]" }
-        $stJava = if ($hasJava -and $hasMvn) { "[●已装]" } elseif ($hasJava) { "[◐缺Maven]" } else { "[○未装]" }
+        $stUv   = if ($hasUv)   { "[[OK]已装]" } else { "[[SKIP]未装]" }
+        $stNode = if ($hasNode) { "[[OK]已装]" } else { "[[SKIP]未装]" }
+        $stGcc  = if ($hasGcc)  { "[[OK]已装]" } else { "[[SKIP]未装]" }
+        $stJava = if ($hasJava -and $hasMvn) { "[[OK]已装]" } elseif ($hasJava) { "[[WARN]缺Maven]" } else { "[[SKIP]未装]" }
 
         Write-Host ""
-        Write-Host "   🎓 分专业实训开发环境选装中心 & 全栈国内镜像大换源器（支持组合输入如 1,2 或 1-4）：" -ForegroundColor Yellow
+        Write-Host "    分专业实训开发环境选装中心 & 全栈国内镜像大换源器（支持组合输入如 1,2 或 1-4）：" -ForegroundColor Yellow
         Write-Host ""
         Write-Host "   [1] " -ForegroundColor Green -NoNewline
         Write-Host "$stUv Python 极速开发包   " -ForegroundColor White -NoNewline
@@ -555,7 +591,7 @@ function Show-DevProfilesMenu {
         Write-Host " : 清华源 Adoptium OpenJDK 21 + Maven 3.9.x + 阿里云仓库满配" -ForegroundColor Gray
 
         Write-Host "   [5] " -ForegroundColor Magenta -NoNewline
-        Write-Host "🚀 全栈国内镜像一键大换源器" -ForegroundColor Yellow -NoNewline
+        Write-Host " 全栈国内镜像一键大换源器" -ForegroundColor Yellow -NoNewline
         Write-Host " : 一次性配好 PyPI/uv、Conda、npm、Maven、Go、Rust 6大国内源" -ForegroundColor Gray
 
         Write-Host "   [0] " -ForegroundColor DarkGray -NoNewline

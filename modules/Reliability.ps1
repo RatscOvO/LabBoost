@@ -418,11 +418,14 @@ function New-LabPreRunBackup {
     foreach ($item in $regExports) {
         try {
             $out = Join-Path $backupDir $item.Name
-            $proc = Start-Process -FilePath "reg.exe" -ArgumentList @("export", $item.Key, $out, "/y") -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
-            if ($proc.ExitCode -eq 0 -and (Test-Path $out)) {
+            # PS5.1 Start-Process -ArgumentList 不给含空格元素加引号（如 Internet Settings 键名），
+            # 必须用调用运算符，PowerShell 才会正确引用带空格参数。
+            & reg.exe export $item.Key $out /y 2>&1 | Out-Null
+            $regRc = $LASTEXITCODE
+            if ($regRc -eq 0 -and (Test-Path $out)) {
                 $saved.Add($item.Name)
             } else {
-                $failed.Add("$($item.Name)：reg.exe 退出码 $($proc.ExitCode)")
+                $failed.Add("$($item.Name)：reg.exe 退出码 $regRc")
             }
         } catch {
             $failed.Add("$($item.Name)：$($_.Exception.Message)")
@@ -511,7 +514,7 @@ function New-LabPreRunBackup {
         }
         $manifest = [ordered]@{
             format = "LabBoostPreRunBackup"
-            version = "4.3.0"
+            version = "4.3.1"
             createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             computerName = $env:COMPUTERNAME
             userName = $env:USERNAME
@@ -543,7 +546,7 @@ function Get-LabDiagnosticData {
     })
     return [ordered]@{
         GeneratedAt       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.3.0" }
+        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.3.1" }
         RootDir           = $RootDir
         LogFile           = $script:LabLogFile
         BackupDirectory   = $script:LabBackupDirectory
@@ -636,16 +639,43 @@ function Export-LabDiagnosticReport {
     $residualRows = foreach ($item in $data.ResidualItems) {
         "<tr><td>$(& $encode $item.Type)</td><td>$(& $encode $item.Name)</td><td>$(& $encode $item.Reason)</td><td>$(& $encode $item.Detail)</td></tr>"
     }
+    $kpiTotal = @($data.StepResults).Count + @($data.NotExecutedSteps).Count
+    $kpiOk = @($data.ItemResults | Where-Object { $_.Status -eq "Success" }).Count
+    $kpiSkip = @($data.ItemResults | Where-Object { $_.Status -eq "Skipped" }).Count
+    $kpiFail = @($data.ItemResults | Where-Object { $_.Status -in @("Failed","Partial","Residual","NotExecuted") }).Count + @($data.ResidualItems).Count
+    $failedItems = @($data.ItemResults | Where-Object { $_.Status -in @("Failed","Partial","Residual") })
+    $failedCards = foreach ($item in $failedItems) {
+        "<div class='card fail'><strong>$(& $encode $item.Name)</strong> [$(& $encode $item.Category)]<br>$(& $encode $item.Reason)<br>定点重试：<code>.\LabBoost.ps1 -RetryCenter</code></div>"
+    }
+    if (-not $failedCards) { $failedCards = @("<div class='card ok'>无失败项</div>") }
     $html = @"
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>LabBoost 诊断报告</title>
-<style>body{font-family:'Microsoft YaHei',sans-serif;margin:24px;color:#222}table{border-collapse:collapse;width:100%;margin:12px 0 28px}th,td{border:1px solid #ccc;padding:7px;text-align:left;vertical-align:top}th{background:#eef4ff}code{background:#f3f3f3;padding:2px 4px}</style></head>
+<style>
+body{font-family:'Microsoft YaHei',system-ui,sans-serif;margin:24px;background:#f6f8fa;color:#1f2937}
+h1{font-size:22px}.kpis{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.kpi{background:#fff;border-radius:10px;padding:14px 18px;min-width:130px;box-shadow:0 1px 3px rgba(0,0,0,.08);border-top:4px solid #38bdf8}
+.kpi b{font-size:26px;display:block}.kpi.ok{border-top-color:#34d399}.kpi.skip{border-top-color:#94a3b8}.kpi.fail{border-top-color:#f87171}
+.card{background:#fff;border-radius:10px;padding:14px 18px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card.fail{border-left:4px solid #f87171}.card.ok{border-left:4px solid #34d399}
+details{background:#fff;border-radius:10px;padding:12px 18px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+summary{cursor:pointer;font-weight:600}
+table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #e5e7eb;padding:7px;text-align:left;vertical-align:top}th{background:#eef6ff}
+code{background:#f1f5f9;padding:2px 6px;border-radius:4px}
+</style></head>
 <body><h1>LabBoost 诊断报告</h1>
 <p>生成时间：$(& $encode $data.GeneratedAt)；版本：$(& $encode $data.LabBoostVersion)</p>
 <p>日志：<code>$(& $encode $data.LogFile)</code><br>备份目录：<code>$(& $encode $data.BackupDirectory)</code></p>
-<h2>步骤结果</h2><table><tr><th>状态</th><th>步骤</th><th>原因</th><th>耗时</th></tr>$($stepRows -join "`n")$($notRows -join "`n")</table>
-<h2>逐项结果</h2><table><tr><th>状态</th><th>类别</th><th>项目</th><th>原因</th></tr>$($itemRows -join "`n")</table>
-<h2>流氓清理残留</h2><table><tr><th>类型</th><th>名称</th><th>可能原因</th><th>详情</th></tr>$($residualRows -join "`n")</table>
+<div class="kpis">
+<div class="kpi"><b>$kpiTotal</b>总步骤</div>
+<div class="kpi ok"><b>$kpiOk</b>成功</div>
+<div class="kpi skip"><b>$kpiSkip</b>跳过</div>
+<div class="kpi fail"><b>$kpiFail</b>失败与残留</div>
+</div>
+<h2>失败项与重试</h2>$($failedCards -join "`n")
+<details open><summary>步骤结果</summary><table><tr><th>状态</th><th>步骤</th><th>原因</th><th>耗时</th></tr>$($stepRows -join "`n")$($notRows -join "`n")</table></details>
+<details><summary>逐项结果</summary><table><tr><th>状态</th><th>类别</th><th>项目</th><th>原因</th></tr>$($itemRows -join "`n")</table></details>
+<details><summary>流氓清理残留</summary><table><tr><th>类型</th><th>名称</th><th>可能原因</th><th>详情</th></tr>$($residualRows -join "`n")</table></details>
 <p>驱动问题请优先通过 Windows Update 或电脑/主板厂商官方来源处理，不要安装来源不明的第三方驱动包。</p>
 </body></html>
 "@
@@ -773,7 +803,7 @@ function Show-LabRetryCenter {
     )
     while ($true) {
         Write-Host ""
-        Write-Host "   🔁 失败重试中心（每项隔离执行，失败不会阻断其他项目）" -ForegroundColor Yellow
+        Write-Host "    失败重试中心（每项隔离执行，失败不会阻断其他项目）" -ForegroundColor Yellow
         $failed = @($script:LabStats.ItemResults | Where-Object { $_.Status -in @("Failed", "Partial", "Residual") })
         if ($failed.Count -eq 0) {
             Write-Host "   当前没有记录到失败项。" -ForegroundColor Green
@@ -908,7 +938,7 @@ function Test-LabConfigObject {
         $hashProp = $Candidate.settings.PSObject.Properties["componentSha256"]
         if ($hashProp) {
             foreach ($hp in $hashProp.Value.PSObject.Properties) {
-                if ($hp.Name -notin @("aria2","jetbrains_mono","snipaste","trafficmonitor")) {
+                if ($hp.Name -notin @("aria2","jetbrains_mono","snipaste","trafficmonitor","7zip","dev_uv","dev_w64devkit","dev_openjdk21","dev_maven")) {
                     $errors.Add("settings.componentSha256 含未知组件：$($hp.Name)")
                 } elseif ([string]$hp.Value -ne "" -and [string]$hp.Value -notmatch '^[0-9A-Fa-f]{64}$') {
                     $errors.Add("settings.componentSha256.$($hp.Name) 必须是空字符串或 64 位十六进制 SHA256")
@@ -1199,8 +1229,9 @@ function Restore-LabPreRunBackup {
     if ($IncludeRegistry) {
         foreach ($name in @($verifiedFiles.Keys | Where-Object { $_ -like "*.reg" } | Sort-Object)) {
             try {
-                $proc = Start-Process -FilePath "reg.exe" -ArgumentList @("import", $verifiedFiles[$name]) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
-                if ($proc.ExitCode -eq 0) { $done.Add($name) } else { $failed.Add("$name：reg.exe 退出码 $($proc.ExitCode)") }
+                & reg.exe import $verifiedFiles[$name] 2>&1 | Out-Null
+                $regRc = $LASTEXITCODE
+                if ($regRc -eq 0) { $done.Add($name) } else { $failed.Add("$name：reg.exe 退出码 $regRc") }
             } catch { $failed.Add("$name：$($_.Exception.Message)") }
         }
     }

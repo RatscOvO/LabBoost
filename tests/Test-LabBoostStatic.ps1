@@ -12,7 +12,7 @@ $required = @(
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $RootDir $_) -PathType Leaf) })
 if ($missing.Count -gt 0) { throw "缺少必需文件：$($missing -join '、')" }
 $config = Get-Content -LiteralPath (Join-Path $RootDir "config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($config.meta.version -ne "4.3.0") { throw "config.json 版本不是 4.3.0" }
+if ($config.meta.version -ne "4.3.1") { throw "config.json 版本不是 4.3.1" }
 $parseErrors = [System.Collections.Generic.List[string]]::new()
 foreach ($file in @(Get-ChildItem -LiteralPath $RootDir -Recurse -Filter "*.ps1" -File)) {
     $tokens = $null; $errors = $null
@@ -21,7 +21,7 @@ foreach ($file in @(Get-ChildItem -LiteralPath $RootDir -Recurse -Filter "*.ps1"
 }
 if ($parseErrors.Count -gt 0) { throw ("PowerShell 语法错误：`n" + ($parseErrors -join "`n")) }
 $main = Get-Content -LiteralPath (Join-Path $RootDir "LabBoost.ps1") -Raw -Encoding UTF8
-foreach ($needle in @("LABBOOST_MODULES_LOAD_START", "LABBOOST_CONFIG_LOAD_START", "-DryRun", "Invoke-LabStepSafely", "Get-LabExitCode", "-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与", "Invoke-LabSafeOptimizeCheck")) {
+foreach ($needle in @("LABBOOST_MODULES_LOAD_START", "LABBOOST_CONFIG_LOAD_START", "-DryRun", "Invoke-LabStepSafely", "Get-LabExitCode", "-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与", "Invoke-LabSafeOptimizeCheck", "-AllowContinueWithoutBackup", "-IncludeSystemTemp", "Test-LabBackupGate")) {
     if (-not $main.Contains($needle)) { throw "主脚本缺少关键标记：$needle" }
 }
 Write-Host "LabBoost 静态测试通过：必需文件齐全，config.json 合法，全部 PowerShell 脚本可解析。"

@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.3.1
+
+二阶段审查修复 + UI 改造（静态验证通过，未在 Windows 实机验证）：
+
+- P0 UAC 提权：bat 不再依赖环境变量跨提权传递（提权进程不继承父进程环境），改用 %TEMP% 临时参数文件（令牌+参数两行）经 ArgumentList 传入，校验后即删；UAC 取消时清理。
+- P0 注册表备份/恢复：`reg.exe export/import` 改为 `& reg.exe` 直接调用，含空格键名（如 Internet Settings）不再被 Start-Process ArgumentList 拆碎，备份不再恒为 Partial。
+- P0 下载信任：7-Zip 官方包无签名，钉死 24.09 + 内置 SHA256（winget 清单核对），哈希清空时拒绝执行；aria2/JetBrains Mono/Snipaste（钉死 2.11.3 官方归档）/TrafficMonitor 的 componentSha256 已填入经 winget/Homebrew 官方清单核对的哈希（上游未自行发布 checksum，不编造哈希）。DevProfiles 接入校验：uv 官方 .sha256、Node 官方 SHASUMS256、JDK Adoptium .sha256.txt、Maven Apache .sha512、w64devkit 钉死 v2.12.0 内置哈希；取不到哈希 fail-closed 拒绝执行。
+- P1 bat 删除重复 -SelfDestruct；幽灵模式跳过 pause 并 cd TEMP，避免锁目录/自删竞态。
+- P1 备份闸门拆分：-Yes 不再绕过备份 fail-closed，新增独立开关 -AllowContinueWithoutBackup；交互菜单 [C]/[R]/[3] 先查备份状态。
+- P1 BloatwarePurge 改用 Core 公共非穿透遍历 Get-LabItemsUnderRoot（不跟随 junction），野文件夹先校验删除范围再杀进程。
+- P1 局域网秒传：随机 6 位 token 鉴权、只共享 LabDrop_共享目录、上传 500MB 上限+重名编号、FileStream 分块下载。
+- P2 disable8dot3 默认关闭（systemOptimizations.disable8dot3ShortNames=false，避免老教学软件 8.3 短名问题）；-JunkCleanup -Yes 非交互默认跳过系统 Temp，-IncludeSystemTemp 才包含。
+- 新增 MIT LICENSE 与 GitHub Actions CI（windows-latest，PS5.1 解析+静态测试+单文件构建解析）。
+- UI：去 Emoji，改 [OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章；ANSI VT 真彩开启失败回退 ConsoleColor；菜单分组卡片化；HTML 报告浅色 KPI 卡片+details 折叠+失败重试命令。零依赖、PS5.1 兼容。
+
+
 ## 4.3.0
 
 - 修复 v4.2 审查报告 14 项阻断问题：安装目录删除范围/通配符/重解析点/共用目录校验；卸载串解释器拒绝与签名/位置校验；ZIP 组件钉版本且无配置 SHA256/内含 exe 签名+发布者时拒绝自动执行（不编造哈希）；签名校验强制发布者匹配。

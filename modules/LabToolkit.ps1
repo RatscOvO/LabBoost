@@ -205,7 +205,7 @@ function Invoke-FastProjectBackup {
         $sw.Stop()
         if (Test-Path $zipPath) {
             $sizeMB = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)
-            Write-LabLog "🎉 代码闪电打包成功！耗时 $([math]::Round($sw.Elapsed.TotalSeconds, 1)) 秒 | 大小: $sizeMB MB" "OK"
+            Write-LabLog " 代码闪电打包成功！耗时 $([math]::Round($sw.Elapsed.TotalSeconds, 1)) 秒 | 大小: $sizeMB MB" "OK"
             Write-LabLog "输出文件: $zipPath" "OK"
         } else {
             Write-LabLog "打包未生成目标文件，请检查源目录是否为空" "WARN"
@@ -272,7 +272,7 @@ function Test-AllDownloadSourcesHealth {
             [void](Add-LabItemResult -Category "下载源巡检" -Name $e.Name -Status "Success" -Reason "可用源 $([System.Uri]$matchedUrl | ForEach-Object Host)，耗时 ${elapsedMs}ms")
             $shortHost = try { ([System.Uri]$matchedUrl).Host } catch { $matchedUrl }
             Write-Host ("    " + (Format-DisplayPadRight $e.Name 26)) -ForegroundColor White -NoNewline
-            Write-Host (Format-DisplayPadRight "● 200 OK" 12) -ForegroundColor Green -NoNewline
+            Write-Host (Format-DisplayPadRight "[OK] 200 OK" 12) -ForegroundColor Green -NoNewline
             Write-Host (Format-DisplayPadRight "${elapsedMs}ms" 10) -ForegroundColor Cyan -NoNewline
             Write-Host $shortHost -ForegroundColor DarkGray
         } else {
@@ -345,9 +345,8 @@ function Confirm-LabSelfDestruct {
     )
 
     Write-Host ""
-    Write-Host "  ╔══════════════════════════════════════════════════════════════════════╗" -ForegroundColor Red
-    Write-Host "  ║              👻 幽灵武装模式 (装完自动销毁确认)                      ║" -ForegroundColor Red
-    Write-Host "  ╚══════════════════════════════════════════════════════════════════════╝" -ForegroundColor Red
+    Write-Host "  ┌─ [WARN] 幽灵武装模式（装完自动销毁确认）" -ForegroundColor Red
+    Write-Host "  └─" -ForegroundColor Red
     Write-Host "  开启本模式后，将先执行全自动流水线（HIGH 清理、校园网/DNS/Hosts 修改、" -ForegroundColor Yellow
     Write-Host "  软件下载安装、系统修复与优化；MEDIUM/高风险仍需各自开关），完成后：" -ForegroundColor Yellow
     Write-Host "    1. 自动精准销毁 LabBoost 脚本本体、modules\、cache\、logs\" -ForegroundColor Yellow
@@ -366,7 +365,7 @@ function Confirm-LabSelfDestruct {
 
     if (Test-IsRemovableDrivePath -TargetPath $RootDir) {
         Write-Host ""
-        Write-Host "  [⚠ 高危警告] 检测到脚本正在【可移动 U 盘】中运行！" -ForegroundColor Red
+        Write-Host "  [WARN] 高危警告 检测到脚本正在【可移动 U 盘】中运行！" -ForegroundColor Red
         Write-Host "  如果继续，装完后会把你 U 盘里的脚本原件删掉！建议先拷到机房桌面再开幽灵模式。" -ForegroundColor Red
     }
 
@@ -473,7 +472,7 @@ function Invoke-LabSelfDestruct {
     try { Set-Location -Path $env:TEMP } catch {}
 
     Write-Host ""
-    Write-Host "  🔥 幽灵自毁倒计时已触发！窗口即将关闭，约 3 秒后本脚本将从这台电脑彻底消失..." -ForegroundColor Magenta
+    Write-Host "   幽灵自毁倒计时已触发！窗口即将关闭，约 3 秒后本脚本将从这台电脑彻底消失..." -ForegroundColor Magenta
     Start-Sleep -Seconds 2
 
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c call `"$cleanupBat`"" -WindowStyle Hidden
@@ -565,8 +564,8 @@ function Export-LabUserProfile {
         Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $outZip -Force
 
         $kb = [math]::Round((Get-Item $outZip).Length / 1KB, 1)
-        Write-LabLog "💊 时光胶囊导出成功！共打包 $($collected.Count) 项个人配置 ($kb KB)：" "OK"
-        foreach ($ci in $collected) { Write-Host "      ✓ $ci" -ForegroundColor Cyan }
+        Write-LabLog " 时光胶囊导出成功！共打包 $($collected.Count) 项个人配置 ($kb KB)：" "OK"
+        foreach ($ci in $collected) { Write-Host "      [OK] $ci" -ForegroundColor Cyan }
         Write-LabLog "胶囊路径: $outZip" "OK"
 
         # 若未运行在 U 盘，顺手同步一份到桌面方便拷走
@@ -619,7 +618,7 @@ function Import-LabUserProfile {
     if (-not $Quiet) {
         Write-LabLog "个人实训配置“时光胶囊”一键恢复 ($zipPath)" "STEP"
     } else {
-        Write-LabLog "💊 检测到个人配置时光胶囊 (LabProfile.zip)，正在自动无损复活你的个人配置..." "INFO"
+        Write-LabLog " 检测到个人配置时光胶囊 (LabProfile.zip)，正在自动无损复活你的个人配置..." "INFO"
     }
 
     $stageDir = Join-Path $env:TEMP ("labboost_profile_imp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -674,7 +673,7 @@ function Import-LabUserProfile {
             }
         }
 
-        Write-LabLog "🎉 时光胶囊已成功复活 $restored 项个人专属配置（下课记得使用 [8] 清理个人账号痕迹）！" "OK"
+        Write-LabLog " 时光胶囊已成功复活 $restored 项个人专属配置（下课记得使用 [8] 清理个人账号痕迹）！" "OK"
         $script:LabStats.ComfortTweaksDone.Add("个人配置时光胶囊自动复活")
         return $true
     } catch {
@@ -694,7 +693,7 @@ function Invoke-UsbShortcutVirusRescue {
             Where-Object { $_.CommandLine -and ($_.CommandLine -match '(?i)(\.vbs|\.vbe|Temp|AppData|ProgramData)') }
         if ($susProcs) {
             Write-Host ""
-            Write-Host "  [⚠ 警报] 检测到本机存在可疑 VBS/VBE 后台脚本宿主进程：" -ForegroundColor Red
+            Write-Host "  [[WARN] 警报] 检测到本机存在可疑 VBS/VBE 后台脚本宿主进程：" -ForegroundColor Red
             foreach ($sp in $susProcs) {
                 Write-Host "    PID=$($sp.ProcessId) | $($sp.Name) | $($sp.CommandLine)" -ForegroundColor Yellow
             }
@@ -800,10 +799,10 @@ function Invoke-UsbShortcutVirusRescue {
         }
         & cmd.exe /c "md `"\\?\$drive\autorun.inf\LabBoost.Immune..`"" 2>$null | Out-Null
         & attrib.exe +r +s +h "$autoDir" 2>$null | Out-Null
-        Write-LabLog "🛡️ 已在 $drive 根目录种下防删写免疫护盾 (autorun.inf)，防止再次感染！" "OK"
+        Write-LabLog "[OK]  已在 $drive 根目录种下防删写免疫护盾 (autorun.inf)，防止再次感染！" "OK"
 
         Write-Host ""
-        Write-LabLog "🎉 U 盘 [$drive] 急救完成：清除伪装快捷方式 $delLnkCount 个、恶意脚本/病毒 $delMalCount 个，全部隐藏文件已救回！" "OK"
+        Write-LabLog " U 盘 [$drive] 急救完成：清除伪装快捷方式 $delLnkCount 个、恶意脚本/病毒 $delMalCount 个，全部隐藏文件已救回！" "OK"
     } catch {
         Write-LabLog "U 盘急救过程遇到异常: $($_.Exception.Message)" "ERROR"
     }
@@ -815,7 +814,8 @@ function Start-LanQuickDropServer {
     Write-LabLog "局域网“免登微信”手机扫码网页秒传助手（纯 TcpListener 零残留微服务端）" "STEP"
 
     $desktopDir = [Environment]::GetFolderPath("Desktop")
-    $recvDir = Join-Path $desktopDir "LabDrop_接收文件"
+    # 默认只共享专用目录，绝不暴露整个桌面。
+    $recvDir = Join-Path $desktopDir "LabDrop_共享目录"
     if (-not (Test-Path $recvDir)) {
         New-Item -ItemType Directory -Path $recvDir -Force | Out-Null
     }
@@ -864,19 +864,17 @@ function Start-LanQuickDropServer {
         } catch {}
     }
 
-    $url = "http://${lanIp}:${boundPort}/"
+    # 一次性随机 token：无 token 的请求一律 403，防同网段扫端口下载/上传。
+    $dropToken = "{0:D6}" -f (Get-Random -Minimum 0 -Maximum 1000000)
+    $maxUploadBytes = [int64](500MB)
+    $url = "http://${lanIp}:${boundPort}/?token=$dropToken"
 
     Write-Host ""
-    Write-Host "  ╔══════════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
-    Write-Host "  ║             📱 局域网免登微信 · 手机网页秒传服务已启动               ║" -ForegroundColor Yellow
-    Write-Host "  ╠══════════════════════════════════════════════════════════════════════╣" -ForegroundColor Cyan
-    Write-Host "  ║   手机浏览器打开地址 :  $($url.PadRight(44)) ║" -ForegroundColor Green
-    Write-Host "  ║   手机上传接收目录   :  桌面\LabDrop_接收文件\                       ║" -ForegroundColor White
-    Write-Host "  ║   电脑传手机下载区   :  自动列出桌面文件 & 接收目录文件              ║" -ForegroundColor White
-    Write-Host "  ╠══════════════════════════════════════════════════════════════════════╣" -ForegroundColor Cyan
-    Write-Host "  ║   💡 提示：手机需与机房电脑处于同一局域网（如校园网隔离 AP 无法      ║" -ForegroundColor DarkGray
-    Write-Host "  ║      互访，可让电脑连手机热点）。按 [Q] 或 Ctrl+C 随时无痕停止！     ║" -ForegroundColor DarkGray
-    Write-Host "  ╚══════════════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
+    Write-Host "  ┌─ 局域网手机网页秒传（带一次性 token）" -ForegroundColor DarkGray
+    Write-Host "  │ 手机浏览器打开 : $url" -ForegroundColor Green
+    Write-Host "  │ 共享目录       : 桌面\LabDrop_共享目录\（上传与下载都只限此目录）" -ForegroundColor Gray
+    Write-Host "  │ 提示: token 不要发给他人；手机需与电脑同一局域网。按 [Q] 停止。" -ForegroundColor DarkGray
+    Write-Host "  └─" -ForegroundColor DarkGray
     Write-Host ""
 
     $utf8 = [System.Text.Encoding]::UTF8
@@ -898,27 +896,39 @@ function Start-LanQuickDropServer {
         $Stream.Flush()
     }
 
+    function Send-TcpHttpFileResponse {
+        param($Stream, [string]$FilePath, [string]$DownloadName)
+        $fi = Get-Item -LiteralPath $FilePath -ErrorAction Stop
+        $encName = [System.Uri]::EscapeDataString($DownloadName)
+        $hdr = "HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $($fi.Length)`r`nConnection: close`r`nContent-Disposition: attachment; filename*=UTF-8''$encName`r`n`r`n"
+        $hdrBytes = [System.Text.Encoding]::ASCII.GetBytes($hdr)
+        $Stream.Write($hdrBytes, 0, $hdrBytes.Length)
+        # FileStream 64KB 分块流式输出，大文件不整读进内存。
+        $fs = [System.IO.File]::OpenRead($FilePath)
+        try {
+            $chunk = New-Object byte[] 65536
+            while (($read = $fs.Read($chunk, 0, $chunk.Length)) -gt 0) {
+                $Stream.Write($chunk, 0, $read)
+            }
+        } finally { $fs.Close() }
+        $Stream.Flush()
+    }
+
     function Build-QuickDropHtml {
-        param([string]$DeskPath, [string]$RecvPath)
+        param([string]$RecvPath, [string]$Token)
         $rows = [System.Text.StringBuilder]::new()
         $filePool = [System.Collections.Generic.List[object]]::new()
-        Get-ChildItem -Path $DeskPath -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30 | ForEach-Object {
-            if ($_.Extension -notin @(".ini", ".lnk")) {
-                $filePool.Add([PSCustomObject]@{ Area = "desktop"; Name = $_.Name; SizeKB = [math]::Round($_.Length / 1KB, 1) })
-            }
-        }
         Get-ChildItem -Path $RecvPath -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30 | ForEach-Object {
             $filePool.Add([PSCustomObject]@{ Area = "recv"; Name = $_.Name; SizeKB = [math]::Round($_.Length / 1KB, 1) })
         }
 
         if ($filePool.Count -eq 0) {
-            [void]$rows.Append('<div class="empty">桌面暂无可下载文件</div>')
+            [void]$rows.Append('<div class="empty">共享目录暂无可下载文件</div>')
         } else {
             foreach ($fp in $filePool) {
                 $enc = [System.Uri]::EscapeDataString($fp.Name)
                 $safeName = [System.Net.WebUtility]::HtmlEncode($fp.Name)
-                $badge = if ($fp.Area -eq "recv") { "接收" } else { "桌面" }
-                [void]$rows.Append("<div class='item'><span class='badge'>$badge</span><span class='fname'>$safeName</span><span class='sz'>$($fp.SizeKB) KB</span><a class='dl' href='/download?a=$($fp.Area)&f=$enc'>下载</a></div>")
+                [void]$rows.Append("<div class='item'><span class='badge'>共享</span><span class='fname'>$safeName</span><span class='sz'>$($fp.SizeKB) KB</span><a class='dl' href='/download?f=$enc&token=$Token'>下载</a></div>")
             }
         }
 
@@ -939,20 +949,20 @@ h1{font-size:18px;margin:0 0 12px;color:#58a6ff}
 .dl{background:#21262d;color:#58a6ff;text-decoration:none;padding:4px 10px;border-radius:6px;flex-shrink:0}
 .empty{color:#8b949e;text-align:center;padding:12px}
 </style></head><body>
-<div class="card"><h1>📱 手机传文件到机房电脑</h1>
+<div class="card"><h1>手机传文件到机房电脑</h1>
 <div class="drop" onclick="document.getElementById('fi').click()">
 <div>点击选择照片 / 实验文档（支持多选）</div>
 <input id="fi" type="file" multiple style="display:none" onchange="upFiles(this.files)">
 <button class="btn" type="button">选择文件上传</button></div>
 <div id="st"></div></div>
-<div class="card"><h1>💻 机房桌面文件下载到手机</h1>$($rows.ToString())</div>
+<div class="card"><h1>共享目录文件下载到手机</h1>$($rows.ToString())</div>
 <script>
 async function upFiles(files){
   const st=document.getElementById('st'); st.textContent='正在高速上传...';
   let ok=0;
   for(const f of files){
     try{
-      const r=await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+      const r=await fetch('/upload?name='+encodeURIComponent(f.name)+'&token=$Token',{method:'POST',body:f});
       if(r.ok){ok++; st.textContent='已上传 '+ok+'/'+files.length+' : '+f.name;}
       else{st.textContent+='\n失败: '+f.name;}
     }catch(e){st.textContent+='\n异常: '+f.name;}
@@ -1020,10 +1030,18 @@ async function upFiles(files){
                     }
                 }
 
-                if ($method -eq "GET" -and ($rawTarget -eq "/" -or $rawTarget -like "/?*")) {
-                    $html = Build-QuickDropHtml -DeskPath $desktopDir -RecvPath $recvDir
+                $reqToken = ""
+                if ($rawTarget -match '[?&]token=([^&]+)') { $reqToken = $Matches[1] }
+                if ($reqToken -ne $dropToken) {
+                    Send-TcpHttpResponse -Stream $stream -StatusLine "403 Forbidden" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("Forbidden: token required"))
+                } elseif ($method -eq "GET" -and ($rawTarget -eq "/" -or $rawTarget -like "/?*")) {
+                    $html = Build-QuickDropHtml -RecvPath $recvDir -Token $dropToken
                     Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "text/html; charset=utf-8" -BodyBytes ($utf8.GetBytes($html))
                 } elseif ($method -eq "POST" -and $rawTarget -like "/upload*") {
+                    if ($contentLength -le 0 -or $contentLength -gt $maxUploadBytes) {
+                        Send-TcpHttpResponse -Stream $stream -StatusLine "413 Payload Too Large" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("File too large (max 500 MB)"))
+                        continue
+                    }
                     $fileName = "upload_" + (Get-Date -Format "HHmmss") + ".bin"
                     if ($rawTarget -match 'name=([^&]+)') {
                         $decoded = [System.Uri]::UnescapeDataString($Matches[1])
@@ -1031,7 +1049,19 @@ async function upFiles(files){
                         if (-not [string]::IsNullOrWhiteSpace($clean)) { $fileName = $clean }
                     }
 
+                    # 重名自动编号，绝不覆盖已有文件。
                     $savePath = Join-Path $recvDir $fileName
+                    if (Test-Path -LiteralPath $savePath) {
+                        $baseName = [System.IO.Path]::GetFileNameWithoutExtension($fileName)
+                        $extName = [System.IO.Path]::GetExtension($fileName)
+                        $n = 1
+                        do {
+                            $candidate = "{0} ({1}){2}" -f $baseName, $n, $extName
+                            $savePath = Join-Path $recvDir $candidate
+                            $n++
+                        } while (Test-Path -LiteralPath $savePath)
+                        $fileName = $candidate
+                    }
                     $fs = [System.IO.File]::Create($savePath)
                     try {
                         $bodyOffset = $headerEnd + 4
@@ -1054,22 +1084,16 @@ async function upFiles(files){
                         $fs.Close()
                     }
                     $kb = [math]::Round($written / 1KB, 1)
-                    Write-LabLog "📥 收到手机传来的文件: $fileName ($kb KB) -> 桌面\LabDrop_接收文件\" "OK"
+                    Write-LabLog " 收到手机传来的文件: $fileName ($kb KB) -> 桌面\LabDrop_共享目录\" "OK"
                     Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("OK"))
                 } elseif ($method -eq "GET" -and $rawTarget -like "/download*") {
-                    $area = "desktop"
                     $fname = ""
-                    if ($rawTarget -match 'a=(desktop|recv)') { $area = $Matches[1] }
-                    if ($rawTarget -match 'f=([^&]+)') { $fname = [System.Uri]::UnescapeDataString($Matches[1]) }
+                    if ($rawTarget -match '[?&]f=([^&]+)') { $fname = [System.Uri]::UnescapeDataString($Matches[1]) }
                     $leaf = Split-Path $fname -Leaf
-                    $baseDir = if ($area -eq "recv") { $recvDir } else { $desktopDir }
-                    $targetFile = Join-Path $baseDir $leaf
+                    $targetFile = Join-Path $recvDir $leaf
                     if (-not [string]::IsNullOrWhiteSpace($leaf) -and (Test-Path $targetFile -PathType Leaf)) {
-                        $fBytes = [System.IO.File]::ReadAllBytes($targetFile)
-                        $encName = [System.Uri]::EscapeDataString($leaf)
-                        $dispHdr = "Content-Disposition: attachment; filename*=UTF-8''$encName`r`n"
-                        Send-TcpHttpResponse -Stream $stream -StatusLine "200 OK" -ContentType "application/octet-stream" -BodyBytes $fBytes -ExtraHeader $dispHdr
-                        Write-LabLog "📤 手机已下载机房文件: $leaf" "INFO"
+                        Send-TcpHttpFileResponse -Stream $stream -FilePath $targetFile -DownloadName $leaf
+                        Write-LabLog " 手机已下载机房文件: $leaf" "INFO"
                     } else {
                         Send-TcpHttpResponse -Stream $stream -StatusLine "404 Not Found" -ContentType "text/plain; charset=utf-8" -BodyBytes ($utf8.GetBytes("Not Found"))
                     }
@@ -1167,7 +1191,7 @@ while (`$true) {
     [System.IO.File]::WriteAllText($guardScript, $scriptContent, $utf8Bom)
 
     Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$guardScript`"" -WindowStyle Minimized
-    Write-LabLog "🔄 代码防丢热备份守护已在最小化后台窗口启动！" "OK"
+    Write-LabLog " 代码防丢热备份守护已在最小化后台窗口启动！" "OK"
     Write-LabLog "   源码 [$src] -> 每 3 分钟自动增量同步至 [$dst]" "OK"
     Write-LabLog "   即使机房突然断电或触发还原卡，备份目录中永远保留 3 分钟内的最新代码！" "INFO"
 }
@@ -1176,7 +1200,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "4.3.0",
+        [string]$Version = "4.3.1",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )
@@ -1298,7 +1322,7 @@ function Export-LabLitePackage {
             try { $entryCount = $zipCheck.Entries.Count } finally { $zipCheck.Dispose() }
             if ($entryCount -ne $copiedFiles) { throw "ZIP 条目数 $entryCount 与预期 $copiedFiles 不一致" }
             $sizeKB = [math]::Round((Get-Item $outZipPath).Length / 1KB, 1)
-            Write-LabLog "🎉 最简便携压缩包导出成功！仅含 $copiedFiles 个核心程序文件，体积仅 ${sizeKB} KB！" "OK"
+            Write-LabLog " 最简便携压缩包导出成功！仅含 $copiedFiles 个核心程序文件，体积仅 ${sizeKB} KB！" "OK"
             Write-LabLog "压缩包路径: $outZipPath" "OK"
             [void](Add-LabItemResult -Category "便携包" -Name "最简便携包" -Status "Success" -Reason "$outZipPath，共 $copiedFiles 个文件")
             return $outZipPath

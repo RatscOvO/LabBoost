@@ -244,11 +244,15 @@ function Invoke-SystemOptimization {
         try {
             & fsutil behavior set disablelastaccess 1 2>$null | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "fsutil 退出码 $LASTEXITCODE" }
-            & fsutil behavior set disable8dot3 1 2>$null | Out-Null
+            # 8.3 短文件名默认不禁用：老旧教学软件（VC6/汇编/单片机工具）可能依赖短路径。
+            # 仅当 config systemOptimizations.disable8dot3ShortNames=true 时才禁用。
+            if ($opt.disable8dot3ShortNames) {
+                & fsutil behavior set disable8dot3 1 2>$null | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "fsutil 退出码 $LASTEXITCODE" }
+            }
             & fsutil behavior set memoryusage 2 2>$null | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "fsutil 退出码 $LASTEXITCODE" }
-            Write-LabLog "NTFS 底层加速已应用（禁写最后访问时间戳、禁8.3短文件名、扩大NTFS内存缓存）" "OK"
+            Write-LabLog "NTFS 底层加速已应用（禁写最后访问时间戳、扩大NTFS内存缓存；8.3短文件名默认保留）" "OK"
             $script:LabStats.OptimizationsDone.Add("NTFS底层读写加速")
         } catch {
             [void](Add-LabItemResult -Category "系统优化" -Name "NTFS 设置" -Status "Failed" -Reason $_.Exception.Message)

@@ -8,11 +8,11 @@ required = ["LabBoost.ps1","Build-Portable.ps1","config.json","README.md","CHANG
 "modules/Core.ps1","modules/Reliability.ps1","modules/MirrorDetect.ps1","modules/NetworkOpt.ps1",
 "modules/SoftwareInstaller.ps1","modules/Diagnostics.ps1","modules/SystemOpt.ps1","modules/ComfortOpt.ps1",
 "modules/LabToolkit.ps1","modules/BloatwarePurge.ps1","modules/DevProfiles.ps1","modules/SystemRepair.ps1","modules/SafeOptimize.ps1",
-"tests/Test-LabBoostStatic.ps1","tests/static_validation.py"]
+"tests/Test-LabBoostStatic.ps1","tests/static_validation.py","LICENSE",".github/workflows/ci.yml"]
 missing=[x for x in required if not (root/x).is_file()]
 if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
 config=json.loads((root/"config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"]=="4.3.0"
+assert config["meta"]["version"]=="4.3.1"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -61,13 +61,29 @@ for needle in ["backup_manifest.json", "Get-LabConfigDiff", "notExecuted", "[swi
 assert 'Risk="黄"; Default=$false; Reversible="不可恢复' in safe, "垃圾清理未改黄项"
 assert "Get-LabServiceWhitelist" in safe and "拒绝 Disabled" in safe
 assert "工具无法核验授权来源" in safe and "Restore-LabActivationBackup" in safe
-assert config["settings"]["componentSha256"] == {"aria2":"","jetbrains_mono":"","snipaste":"","trafficmonitor":""}
+_hashes = config["settings"]["componentSha256"]
+assert set(_hashes) == {"aria2","jetbrains_mono","snipaste","trafficmonitor","7zip","dev_uv","dev_w64devkit","dev_openjdk21","dev_maven"}
+for _id in ["aria2","jetbrains_mono","snipaste","trafficmonitor","7zip","dev_w64devkit"]:
+    assert len(_hashes[_id]) == 64 and all(c in "0123456789abcdef" for c in _hashes[_id]), f"{_id} 哈希未填入"
+assert config["systemOptimizations"]["disable8dot3ShortNames"] is False
+# v4.3.1 二阶段修复断言
+assert "AllowContinueWithoutBackup" in main and "Test-LabBackupGate" in main and "IncludeSystemTemp" in main
+assert "Get-LabItemsUnderRoot" in core and "Write-LabBadge" in core and "[OK]" in core
+assert not any("Get-ChildItem" in _l and "-Recurse" in _l for _l in bloat.splitlines()), "BloatwarePurge 仍有穿透遍历"
+toolkit = (root/"modules/LabToolkit.ps1").read_bytes().decode("utf-8-sig")
+assert "token" in toolkit and "LabDrop_共享目录" in toolkit and "ReadAllBytes" not in toolkit
+assert "& reg.exe export" in rel and "& reg.exe import" in rel
+dev = (root/"modules/DevProfiles.ps1").read_bytes().decode("utf-8-sig")
+assert "Get-LabDevExpectedSha256" in dev and "SHASUMS256" in dev and ".sha512" in dev
+import re as _re
+assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
 bat = (root/"一键启动-机房武装神器.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v4.3.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+assert "title LabBoost v4.3.1" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
+assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
 changelog = (root/"CHANGELOG.md").read_text(encoding="utf-8")
-assert "## 4.3.0" in changelog and "## 4.2.0" in changelog
+assert "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
 readme = (root/"README.md").read_text(encoding="utf-8")
-assert "v4.3" in readme and "不编造哈希" in readme
+assert "v4.3.1" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
 print("LabBoost Python 静态验证通过")

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "name": "LabBoost 机房一键武装神器 (v4.3 安全阻断修复版)",
-    "version": "4.3.0",
+    "name": "LabBoost 机房一键武装神器 (v4.3.1 二阶段审查修复版)",
+    "version": "4.3.1",
     "author": "LabBoost",
     "autoCountdownSeconds": 5
   },
@@ -32,10 +32,15 @@
     "serviceOptimizationRequireConfirm": true,
     "activationCheckInDryRun": true,
     "componentSha256": {
-      "aria2": "",
-      "jetbrains_mono": "",
-      "snipaste": "",
-      "trafficmonitor": ""
+      "aria2": "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288",
+      "jetbrains_mono": "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf",
+      "snipaste": "cbf572e18a79c93f9a573bbccab2ed8566141759a0c656c768932f0fedf94189",
+      "trafficmonitor": "7805ea17336faffe51346e0f4e8dc9d487cc1b8c80499cc1a6312a28ccac3dc1",
+      "7zip": "bdd1a33de78618d16ee4ce148b849932c05d0015491c34887846d431d29f308e",
+      "dev_uv": "",
+      "dev_w64devkit": "1d4842404cc394b15e49978707e8995c8ba29da366bcd2c34561381ddd556d5e",
+      "dev_openjdk21": "",
+      "dev_maven": ""
     }
   },
   "dnsProviders": [
@@ -274,7 +279,8 @@
     "pauseWindowsUpdateSession": true,
     "reduceTelemetryAndAds": true,
     "cleanTempFiles": true,
-    "trimWorkingSetMemory": true
+    "trimWorkingSetMemory": true,
+    "disable8dot3ShortNames": false
   },
   "comfortOptimizations": {
     "enableDarkMode": true,

@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v4.3.0
+title LabBoost v4.3.1
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%LabBoost.ps1"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -15,10 +15,9 @@ if "%~1"=="" goto check_admin
 set "KNOWN="
 if /i "%~1"=="--auto" (set "PS_ARGS=%PS_ARGS% -Auto" & set "KNOWN=1")
 if /i "%~1"=="-Auto" (set "PS_ARGS=%PS_ARGS% -Auto" & set "KNOWN=1")
-if /i "%~1"=="--self-destruct" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1")
-if /i "%~1"=="-SelfDestruct" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1")
-if /i "%~1"=="--ghost" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1")
-if /i "%~1"=="-SelfDestruct" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1")
+if /i "%~1"=="--self-destruct" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1" & set "LABBOOST_SELF_DESTRUCT=1")
+if /i "%~1"=="-SelfDestruct" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1" & set "LABBOOST_SELF_DESTRUCT=1")
+if /i "%~1"=="--ghost" (set "PS_ARGS=%PS_ARGS% -SelfDestruct" & set "KNOWN=1" & set "LABBOOST_SELF_DESTRUCT=1")
 if /i "%~1"=="--purge" (set "PS_ARGS=%PS_ARGS% -PurgeBloatware" & set "KNOWN=1")
 if /i "%~1"=="-PurgeBloatware" (set "PS_ARGS=%PS_ARGS% -PurgeBloatware" & set "KNOWN=1")
 if /i "%~1"=="--dev" (set "PS_ARGS=%PS_ARGS% -DevProfile" & set "KNOWN=1")
@@ -77,6 +76,10 @@ if /i "%~1"=="--activation-status" (set "PS_ARGS=%PS_ARGS% -ActivationStatus" & 
 if /i "%~1"=="-ActivationStatus" (set "PS_ARGS=%PS_ARGS% -ActivationStatus" & set "KNOWN=1")
 if /i "%~1"=="--official-activation" (set "PS_ARGS=%PS_ARGS% -OfficialActivation" & set "KNOWN=1")
 if /i "%~1"=="-OfficialActivation" (set "PS_ARGS=%PS_ARGS% -OfficialActivation" & set "KNOWN=1")
+if /i "%~1"=="--allow-continue-without-backup" (set "PS_ARGS=%PS_ARGS% -AllowContinueWithoutBackup" & set "KNOWN=1")
+if /i "%~1"=="-AllowContinueWithoutBackup" (set "PS_ARGS=%PS_ARGS% -AllowContinueWithoutBackup" & set "KNOWN=1")
+if /i "%~1"=="--include-system-temp" (set "PS_ARGS=%PS_ARGS% -IncludeSystemTemp" & set "KNOWN=1")
+if /i "%~1"=="-IncludeSystemTemp" (set "PS_ARGS=%PS_ARGS% -IncludeSystemTemp" & set "KNOWN=1")
 if /i "%~1"=="--confirm-high-risk" (set "PS_ARGS=%PS_ARGS% -ConfirmHighRisk" & set "KNOWN=1")
 if /i "%~1"=="-ConfirmHighRisk" (set "PS_ARGS=%PS_ARGS% -ConfirmHighRisk" & set "KNOWN=1")
 if /i "%~1"=="--environment-clean" (set "PS_ARGS=%PS_ARGS% -EnvironmentClean" & set "KNOWN=1")
@@ -100,10 +103,18 @@ shift
 goto parse_args
 
 :elevated_entry
-rem 仅接受父进程刚生成的一次性令牌；令牌不匹配说明是预置环境/手动伪造，拒绝。
+rem UAC 提权进程不继承父进程环境变量，参数改经 %TEMP% 一次性文件传递：
+rem 文件第一行是一次性令牌、第二行是白名单重建后的参数；读后立刻删除。
 if "%~2"=="" (echo [错误] 提权标记缺少令牌 & exit /b 3)
-if not "%~2"=="%LABBOOST_ELEVATION_TOKEN%" (echo [错误] 提权令牌不匹配，拒绝使用环境中的参数 & exit /b 3)
-set "PS_ARGS=%LABBOOST_PS_ARGS_INTERNAL%"
+if "%~3"=="" (echo [错误] 提权标记缺少参数文件 & exit /b 3)
+if not exist "%~3" (echo [错误] 提权参数文件不存在 & exit /b 3)
+set "FILE_TOKEN="
+set "PS_ARGS="
+< "%~3" (set /p FILE_TOKEN=& set /p PS_ARGS=)
+del /q "%~3" >nul 2>&1
+if not "%~2"=="%FILE_TOKEN%" (echo [错误] 提权令牌不匹配，拒绝使用参数文件 & exit /b 3)
+if "%PS_ARGS%"=="LABBOOST_NO_ARGS" set "PS_ARGS="
+if not "%PS_ARGS%"=="" echo %PS_ARGS%| findstr /r /c:"^-SelfDestruct" /c:" -SelfDestruct" >nul && set "LABBOOST_SELF_DESTRUCT=1"
 net session >nul 2>&1
 if %errorlevel% equ 0 goto run_ps
 echo [错误] 提权后仍非管理员，已停止，不会降级重跑。
@@ -113,11 +124,14 @@ exit /b 3
 net session >nul 2>&1
 if %errorlevel% equ 0 goto run_ps
 set "LABBOOST_ELEVATION_TOKEN=%RANDOM%%RANDOM%%RANDOM%"
-set "LABBOOST_PS_ARGS_INTERNAL=%PS_ARGS%"
+set "LABBOOST_ARG_FILE=%TEMP%\labboost_args_%RANDOM%%RANDOM%.txt"
+> "%LABBOOST_ARG_FILE%" echo %LABBOOST_ELEVATION_TOKEN%
+if defined PS_ARGS (>> "%LABBOOST_ARG_FILE%" echo %PS_ARGS%) else (>> "%LABBOOST_ARG_FILE%" echo LABBOOST_NO_ARGS)
 set "LABBOOST_BAT=%~f0"
 echo 正在请求管理员权限...
-"%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
+"%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN, $env:LABBOOST_ARG_FILE) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
 set "ELEVATED_RC=%errorlevel%"
+del /q "%LABBOOST_ARG_FILE%" >nul 2>&1
 rem 1223 = 用户取消 UAC；其余任何退出码（含 1/2）都原样返回，绝不重跑流水线。
 if "%ELEVATED_RC%"=="1223" goto uac_cancelled
 exit /b %ELEVATED_RC%
@@ -130,9 +144,12 @@ echo [提示] 降级为标准用户模式，机器级项目可能失败或跳过
 goto run_ps
 
 :run_ps
-rem 相对路径以脚本目录为基准，不再 cd 到 TEMP；固定 Windows PowerShell 5.1，不用 pwsh 7。
-cd /d "%SCRIPT_DIR%"
+rem 相对路径以脚本目录为基准；固定 Windows PowerShell 5.1，不用 pwsh 7。
+rem 幽灵模式例外：切到 TEMP 且不 pause，避免锁住目录句柄与自毁脚本竞争。
+if defined LABBOOST_SELF_DESTRUCT (cd /d "%TEMP%") else (cd /d "%SCRIPT_DIR%")
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS%
 set "RC=%errorlevel%"
+if defined LABBOOST_SELF_DESTRUCT goto run_done
 if not "%RC%"=="0" (echo. & echo [提示] LabBoost 返回代码 %RC%：2=部分失败/残留/未执行，1=致命错误 & pause)
+:run_done
 exit /b %RC%

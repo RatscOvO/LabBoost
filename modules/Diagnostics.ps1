@@ -198,10 +198,10 @@ function Show-LabMachineAudit {
     Write-Host "    还原保护 : " -ForegroundColor DarkGray -NoNewline
     if ($restoreInfo.Detected) {
         $hitStr = $restoreInfo.Matches -join " / "
-        Write-Host "⚠ 检出重启还原特征 [$hitStr]" -ForegroundColor Yellow
+        Write-Host "[WARN] 检出重启还原特征 [$hitStr]" -ForegroundColor Yellow
         Write-Host ""
         Write-Host "  ┌──────────────────────────────────────────────────────────────────────┐" -ForegroundColor Yellow
-        Write-Host "  │ ⚠ 检测到本机可能开启重启还原保护！请勿将重要代码仅留在桌面/C盘，      │" -ForegroundColor Yellow
+        Write-Host "  │ [WARN] 检测到本机可能开启重启还原保护！请勿将重要代码仅留在桌面/C盘，      │" -ForegroundColor Yellow
         Write-Host "  │   建议配合工具箱【代码防丢自动热备份】实时同步至 U 盘或非还原盘！     │" -ForegroundColor Yellow
         Write-Host "  └──────────────────────────────────────────────────────────────────────┘" -ForegroundColor Yellow
     } else {
@@ -250,7 +250,7 @@ function Show-LabMachineAudit {
     foreach ($c in $checks) {
         if ($c.Ok) { $passCount++ }
         $stColor = if ($c.Ok) { "Green" } else { "Yellow" }
-        $stText = if ($c.Ok) { "● 已就绪" } else { "○ 缺失 / 未开启" }
+        $stText = if ($c.Ok) { "[OK] 已就绪" } else { "[SKIP] 缺失 / 未开启" }
         Write-Host ("    " + (Format-DisplayPadRight $c.Name 28)) -ForegroundColor White -NoNewline
         Write-Host (Format-DisplayPadRight $c.Type 10) -ForegroundColor DarkCyan -NoNewline
         Write-Host $stText -ForegroundColor $stColor
@@ -296,7 +296,7 @@ function Invoke-NetworkSpeedTest {
                 if ($sizeBytes -gt 524288 -and $bytesPerSec -gt 0) {
                     $mbPerSec = [math]::Round($bytesPerSec / 1MB, 2)
                     $mbps = [math]::Round(($bytesPerSec * 8) / 1000000, 1)
-                    $lvl = if ($mbps -ge 200) { "🚀 极速起飞！" } elseif ($mbps -ge 50) { "⚡ 非常流畅" } elseif ($mbps -ge 15) { "✓ 正常够用" } else { "⚠ 校园网偏慢，建议启用 U 盘缓存" }
+                    $lvl = if ($mbps -ge 200) { " 极速起飞！" } elseif ($mbps -ge 50) { " 非常流畅" } elseif ($mbps -ge 15) { "[OK] 正常够用" } else { "[WARN] 校园网偏慢，建议启用 U 盘缓存" }
                     Write-LabLog "测速结果 [$($node.Name)]: 下载均速 ${mbPerSec} MB/s (约 ${mbps} Mbps) — $lvl" "OK"
                     [void](Add-LabItemResult -Category "网络测速" -Name $node.Name -Status "Success" -Reason "${mbPerSec} MB/s，约 ${mbps} Mbps")
                     return
