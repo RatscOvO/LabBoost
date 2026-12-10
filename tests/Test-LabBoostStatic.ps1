@@ -21,7 +21,7 @@ foreach ($file in @(Get-ChildItem -LiteralPath $RootDir -Recurse -Filter "*.ps1"
 }
 if ($parseErrors.Count -gt 0) { throw ("PowerShell 语法错误：`n" + ($parseErrors -join "`n")) }
 $main = Get-Content -LiteralPath (Join-Path $RootDir "LabBoost.ps1") -Raw -Encoding UTF8
-foreach ($needle in @("LABBOOST_MODULES_LOAD_START", "LABBOOST_CONFIG_LOAD_START", "-DryRun", "Invoke-LabStepSafely", "Get-LabExitCode", "-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与", "Invoke-LabSafeOptimizeCheck", "-AllowContinueWithoutBackup", "-IncludeSystemTemp", "Test-LabBackupGate", "-CoursePreset", "Invoke-LabHomeworkPackager", "Write-LabProgressBar")) {
+foreach ($needle in @("LABBOOST_MODULES_LOAD_START", "LABBOOST_CONFIG_LOAD_START", "-DryRun", "Invoke-LabStepSafely", "Get-LabExitCode", "-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与", "Invoke-LabSafeOptimizeCheck", "-AllowContinueWithoutBackup", "-IncludeSystemTemp", "Test-LabBackupGate", "$CoursePreset", "Invoke-LabHomeworkPackager", "Write-LabProgressBar")) {
     if (-not $main.Contains($needle)) { throw "主脚本缺少关键标记：$needle" }
 }
 Write-Host "LabBoost 静态测试通过：必需文件齐全，config.json 合法，全部 PowerShell 脚本可解析。"
