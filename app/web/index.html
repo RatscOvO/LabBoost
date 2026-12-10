@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LabBoost v5.0.0 本地控制台</title>
+<title>LabBoost v5.1.0 本地控制台</title>
 <style>
 :root{
   --blue:#2563EB; --blue-dark:#1D4ED8; --green:#10B981; --amber:#F59E0B; --red:#EF4444;
@@ -221,6 +221,74 @@ tr:last-child td{border-bottom:0}
   .metric-value{font-size:26px}
   h1{font-size:18px}
 }
+
+/* ===== v5.1 液态玻璃 / 主题 / 命令面板 / 任务胶囊 ===== */
+:root{--spring:cubic-bezier(0.34,1.56,0.64,1)}
+body{background:
+ radial-gradient(700px 460px at 12% -5%,rgba(56,189,248,.38),transparent 62%),
+ radial-gradient(640px 440px at 92% 8%,rgba(167,139,250,.30),transparent 62%),
+ radial-gradient(560px 420px at 55% 105%,rgba(16,185,129,.26),transparent 62%),
+ linear-gradient(150deg,#F4F7FB 0%,#EBF1FA 55%,#E2EBFA 100%);
+ background-attachment:fixed;transition:background .5s var(--spring),color .3s}
+.card,nav.side,.pill,.modal,.toast{border:1px solid rgba(255,255,255,.85);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(148,163,184,.18),var(--shadow)}
+.card{transition:transform .45s var(--spring),box-shadow .45s var(--spring)}
+.card:hover{transform:translateY(-2px)}
+.btn,nav.side button,.course{transition:all .4s var(--spring)}
+.btn:active:not(:disabled){transform:scale(.96)}
+html[data-theme="soft"]{--ink:#334155;--muted:#7C8DA6;--card:rgba(255,252,240,.80)}
+html[data-theme="soft"] body{background:radial-gradient(700px 460px at 12% -5%,rgba(253,224,171,.55),transparent 62%),
+ radial-gradient(640px 440px at 92% 8%,rgba(187,247,208,.45),transparent 62%),linear-gradient(150deg,#FDF8EC,#F3EFE2 60%,#E9EFE6)}
+html[data-theme="night"]{--ink:#E2E8F0;--muted:#94A3B8;--line:rgba(148,163,184,.30);--card:rgba(30,41,59,.72);
+ --shadow:0 12px 34px rgba(0,0,0,.38)}
+html[data-theme="night"] body{background:radial-gradient(700px 460px at 12% -5%,rgba(37,99,235,.42),transparent 62%),
+ radial-gradient(640px 440px at 92% 8%,rgba(124,58,237,.36),transparent 62%),
+ radial-gradient(560px 420px at 55% 105%,rgba(16,185,129,.24),transparent 62%),linear-gradient(150deg,#0B1220,#111C30 60%,#0F1B2E)}
+html[data-theme="night"] .card,html[data-theme="night"] nav.side,html[data-theme="night"] .pill,
+html[data-theme="night"] .modal,html[data-theme="night"] .toast{border-color:rgba(255,255,255,.16);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.20),var(--shadow)}
+html[data-theme="night"] .btn{background:rgba(51,65,85,.85);color:var(--ink)}
+html[data-theme="night"] .field input[type=text],html[data-theme="night"] .url-line input,
+html[data-theme="night"] textarea{background:rgba(15,23,42,.75);color:var(--ink)}
+html[data-theme="night"] nav.side button{color:#CBD5E1}
+html[data-theme="night"] .notes,html[data-theme="night"] .modal .body{color:#CBD5E1}
+.theme-select{padding:7px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);
+ color:var(--ink);font-size:13px;backdrop-filter:blur(16px);cursor:pointer}
+.cmd-back{position:fixed;inset:0;background:rgba(15,23,42,.38);backdrop-filter:blur(6px);z-index:70;
+ display:none;align-items:flex-start;justify-content:center;padding:12vh 18px 18px}
+.cmd-back.show{display:flex}
+.cmd-box{width:min(560px,100%);background:var(--card);backdrop-filter:blur(20px);border-radius:20px;
+ border:1px solid rgba(255,255,255,.85);box-shadow:inset 0 1px 0 #fff,0 28px 70px rgba(15,23,42,.30);
+ padding:14px;animation:cmdIn .45s var(--spring)}
+@keyframes cmdIn{from{opacity:0;transform:translateY(-14px) scale(.97)}to{opacity:1;transform:none}}
+.cmd-box input{width:100%;padding:13px 15px;border:1px solid var(--line);border-radius:13px;font-size:15.5px;
+ background:rgba(255,255,255,.9);color:var(--ink);outline:none}
+html[data-theme="night"] .cmd-box input{background:rgba(15,23,42,.8)}
+.cmd-item{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;border:0;background:transparent;
+ padding:11px 13px;border-radius:12px;font-size:14.5px;color:var(--ink);cursor:pointer}
+.cmd-item small{color:var(--muted)}
+.cmd-item.sel,.cmd-item:hover{background:rgba(37,99,235,.13)}
+#taskCapsule{position:fixed;right:18px;bottom:18px;z-index:65;display:none;align-items:center;gap:11px;
+ background:var(--card);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.85);border-radius:999px;
+ box-shadow:inset 0 1px 0 #fff,0 16px 40px rgba(15,23,42,.22);padding:9px 16px 9px 10px;cursor:pointer;
+ transition:transform .45s var(--spring);max-width:min(420px,calc(100vw - 36px))}
+#taskCapsule.show{display:flex}
+#taskCapsule:hover{transform:translateY(-2px) scale(1.02)}
+#taskCapsule .ring{position:relative;width:38px;height:38px;flex:none}
+#taskCapsule .ring svg{transform:rotate(-90deg)}
+#taskCapsule .ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10.5px}
+#taskCapsule .t-main{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#taskCapsule .t-sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#taskDrawer{position:fixed;right:18px;bottom:82px;z-index:64;width:min(520px,calc(100vw - 36px));display:none}
+#taskDrawer.show{display:block;animation:cmdIn .45s var(--spring)}
+#taskDrawer pre.log{height:260px}
+.mirror-row{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:9px 0;border-bottom:1px solid rgba(148,163,184,.16);font-size:13.5px}
+.mirror-bar{grid-column:1/-1;height:8px;border-radius:99px;background:rgba(148,163,184,.22);overflow:hidden}
+.mirror-bar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--green),#38BDF8);transition:width .6s var(--spring)}
+textarea{width:100%;min-height:78px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;
+ background:rgba(255,255,255,.9);color:var(--ink);font:inherit;resize:vertical}
+.text-item{background:rgba(37,99,235,.07);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;word-break:break-all;font-size:13.5px}
+.text-item small{display:block;color:var(--muted);margin-top:5px}
 </style>
 </head>
 <body>
@@ -237,6 +305,10 @@ tr:last-child td{border-bottom:0}
       <span class="pill"><span class="dot" id="pillAdminDot"></span><span id="pillAdmin">管理员：检测中</span></span>
       <span class="pill"><span class="dot" id="pillNetDot"></span><span id="pillNet">网络：检测中</span></span>
       <span class="pill" id="pillVersion">版本 —</span>
+      <button type="button" class="btn small" id="btnCmdPalette" title="Ctrl+K">命令面板 Ctrl+K</button>
+      <select class="theme-select" id="themeSelect" aria-label="主题切换">
+        <option value="light">亮色通透</option><option value="soft">护眼柔光</option><option value="night">夜间玻璃</option>
+      </select>
       <button type="button" class="btn small" id="btnRefreshAll">刷新</button>
     </div>
   </header>
@@ -342,6 +414,14 @@ tr:last-child td{border-bottom:0}
           </div>
           <div class="result-box" id="courseResult"></div>
         </div>
+        <div class="card" style="margin-bottom:14px">
+          <h2>镜像源测速雷达</h2>
+          <p class="desc">并发测速清华 / 中科大 / 阿里 / NPM / PyPI 与 GitHub 代理延迟，排名后可一键应用最优源。</p>
+          <div class="btn-row"><button type="button" class="btn primary" id="btnMirrorBench">开始测速</button>
+          <span id="mirrorHint" style="color:var(--muted);font-size:13px">尚未测速</span></div>
+          <div id="mirrorBox" style="margin-top:8px"></div>
+          <div class="result-box" id="mirrorResult"></div>
+        </div>
         <div class="grid g-3" id="courseGrid"><div class="card"><div class="empty">正在加载课程列表…</div></div></div>
       </section>
 
@@ -385,6 +465,18 @@ tr:last-child td{border-bottom:0}
             <div class="result-box" id="leaveResult"></div>
             <p class="desc" style="margin-top:14px">注意：清理不可撤销。未保存的作业请先用左侧「交作业」打包备份，再执行清理。</p>
           </div>
+
+          <div class="card">
+            <h2>U 盘随身配置胶囊</h2>
+            <p class="desc">一键导出 / 导入 VS Code 设置与扩展清单、Git 非敏感配置、代码模板到 U 盘 LabProfile.zip（绝不包含密钥 / Token）。换台机房电脑导入即可复原工作区。</p>
+            <div class="field"><label for="usbPath">U 盘路径 <span class="hint">（留空自动检测可移动盘）</span></label>
+            <input type="text" id="usbPath" placeholder="例如 E:\"></div>
+            <div class="btn-row">
+              <button type="button" class="btn primary" id="btnProfileExport">导出胶囊到 U 盘</button>
+              <button type="button" class="btn" id="btnProfileImport">从 U 盘导入</button>
+            </div>
+            <div class="result-box" id="profileResult"></div>
+          </div>
         </div>
       </section>
 
@@ -392,7 +484,7 @@ tr:last-child td{border-bottom:0}
       <section class="page" id="page-lan">
         <div class="grid g-2">
           <div class="card qr-box">
-            <h2 style="justify-content:center">局域网秒传 2.0</h2>
+            <h2 style="justify-content:center">局域网秒传 2.5</h2>
             <p class="desc">启动后，同一局域网内的手机 / 电脑扫码即可打开传输页，无需流量、无需登录。</p>
             <div id="qrArea"><div class="qr-placeholder">秒传未启动<br>点击下方「启动秒传」后<br>这里会显示二维码</div></div>
             <div class="url-line">
@@ -427,6 +519,17 @@ tr:last-child td{border-bottom:0}
               </h2>
               <p class="desc">共享目录中的文件，点击右侧按钮即可下载到本机。</p>
               <div id="fileList"><div class="empty">尚未加载文件列表。</div></div>
+            </div>
+
+            <div class="card" style="margin-top:14px">
+              <h2>文字 / 代码剪贴板秒传
+                <button type="button" class="btn small" id="btnTextRefresh" style="margin-left:auto">刷新</button>
+              </h2>
+              <p class="desc">手机扫码页与这里双向互通（内存保存最近 20 条，Token 鉴权）。发链接、报错、代码片段不用再打字。</p>
+              <textarea id="lanTextInput" placeholder="粘贴要发到手机的文字 / 链接 / 代码…"></textarea>
+              <div style="height:10px"></div>
+              <button type="button" class="btn primary" id="btnTextSend">发送到手机</button>
+              <div id="lanTextList" style="margin-top:8px"></div>
             </div>
           </div>
         </div>
@@ -463,7 +566,7 @@ tr:last-child td{border-bottom:0}
     </main>
   </div>
 
-  <div class="foot">LabBoost v5.0.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
+  <div class="foot">LabBoost v5.1.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
 </div>
 
 <!-- confirm modal -->
@@ -479,6 +582,27 @@ tr:last-child td{border-bottom:0}
 </div>
 <div id="toasts" aria-live="polite"></div>
 
+
+<div class="cmd-back" id="cmdBack">
+  <div class="cmd-box" role="dialog" aria-label="命令面板">
+    <input type="text" id="cmdInput" placeholder="搜索功能…（仪表盘 / 课程 / 镜像测速 / 秒传 / 主题）">
+    <div id="cmdList" style="margin-top:8px"></div>
+  </div>
+</div>
+<div id="taskDrawer" class="card">
+  <h2>后台任务日志</h2>
+  <p class="desc" id="taskDrawerSub">串行队列实时日志</p>
+  <pre class="log" id="taskLog">暂无任务日志。</pre>
+</div>
+<button type="button" id="taskCapsule" aria-label="后台任务进度">
+  <span class="ring"><svg width="38" height="38" viewBox="0 0 38 38">
+    <circle cx="19" cy="19" r="16" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="4"></circle>
+    <circle id="taskRingFg" cx="19" cy="19" r="16" fill="none" stroke="#2563EB" stroke-width="4"
+      stroke-linecap="round" stroke-dasharray="100.5" stroke-dashoffset="100.5"></circle></svg>
+    <b id="taskPct">0%</b></span>
+  <span style="min-width:0"><span class="t-main" id="taskMain">后台任务</span><br>
+  <span class="t-sub" id="taskSub">点击展开日志</span></span>
+</button>
 <script>
 "use strict";
 /* ================= token / api ================= */
@@ -699,6 +823,7 @@ function renderStatus(s) {
   var nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
   logEl.textContent = log.length ? log.join("\n") : "暂无日志。";
   if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+  renderTask(s.task);
 }
 function loadStatus() {
   if (statusInflight) return Promise.resolve();
@@ -1296,6 +1421,159 @@ if (!TOKEN) {
   bnr.classList.add("show");
 }
 loadStatus();
+
+/* ================= v5.1 主题 / 命令面板 / 任务胶囊 / 镜像 / 胶囊 / 文字秒传 ================= */
+function applyTheme(name) {
+  if (["light", "soft", "night"].indexOf(name) < 0) name = "light";
+  document.documentElement.setAttribute("data-theme", name);
+  $("themeSelect").value = name;
+  try { localStorage.setItem("labboost-theme", name); } catch (e) {}
+}
+try { applyTheme(localStorage.getItem("labboost-theme") || "light"); } catch (e) { applyTheme("light"); }
+$("themeSelect").addEventListener("change", function () { applyTheme(this.value); toast("ok", "主题已切换"); });
+
+function gotoPage(page) {
+  var btn = document.querySelector('nav.side button[data-page="' + page + '"]');
+  if (btn) btn.click();
+}
+var cmdCommands = [
+  { label: "仪表盘 / 一键武装", hint: "页面", run: function () { gotoPage("dashboard"); } },
+  { label: "课程商店", hint: "页面", run: function () { gotoPage("courses"); } },
+  { label: "镜像源测速雷达", hint: "课程页", run: function () { gotoPage("courses"); setTimeout(function () { $("btnMirrorBench").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+  { label: "下机收尾 / 交作业", hint: "页面", run: function () { gotoPage("leave"); } },
+  { label: "U 盘配置胶囊", hint: "下机页", run: function () { gotoPage("leave"); setTimeout(function () { $("btnProfileExport").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+  { label: "局域网秒传 / 文字剪贴板", hint: "页面", run: function () { gotoPage("lan"); } },
+  { label: "进程雷达 / 还原时光机", hint: "页面", run: function () { gotoPage("radar"); } },
+  { label: "刷新全部状态", hint: "动作", run: function () { loadStatus(); toast("ok", "正在刷新…"); } },
+  { label: "主题：亮色通透", hint: "主题", run: function () { applyTheme("light"); } },
+  { label: "主题：护眼柔光", hint: "主题", run: function () { applyTheme("soft"); } },
+  { label: "主题：夜间玻璃", hint: "主题", run: function () { applyTheme("night"); } }
+];
+var cmdSel = 0;
+function renderCmdList() {
+  var q = $("cmdInput").value.trim().toLowerCase();
+  var hits = cmdCommands.filter(function (c) { return !q || c.label.toLowerCase().indexOf(q) >= 0; });
+  if (cmdSel >= hits.length) cmdSel = Math.max(0, hits.length - 1);
+  $("cmdList").innerHTML = hits.length ? hits.map(function (c, i) {
+    return '<button type="button" class="cmd-item' + (i === cmdSel ? " sel" : "") + '" data-i="' +
+      cmdCommands.indexOf(c) + '"><span>' + esc(c.label) + "</span><small>" + esc(c.hint) + "</small></button>";
+  }).join("") : '<div class="empty">没有匹配的功能</div>';
+  $("cmdList").querySelectorAll(".cmd-item").forEach(function (el) {
+    el.addEventListener("click", function () { closeCmd(); cmdCommands[Number(el.dataset.i)].run(); });
+  });
+  return hits;
+}
+function openCmd() { $("cmdBack").classList.add("show"); $("cmdInput").value = ""; cmdSel = 0; renderCmdList(); $("cmdInput").focus(); }
+function closeCmd() { $("cmdBack").classList.remove("show"); }
+$("btnCmdPalette").addEventListener("click", openCmd);
+$("cmdBack").addEventListener("click", function (e) { if (e.target === this) closeCmd(); });
+$("cmdInput").addEventListener("input", function () { cmdSel = 0; renderCmdList(); });
+$("cmdInput").addEventListener("keydown", function (e) {
+  var hits = renderCmdList();
+  if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(hits.length - 1, cmdSel + 1); renderCmdList(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmdList(); }
+  else if (e.key === "Enter" && hits[cmdSel]) { closeCmd(); hits[cmdSel].run(); }
+});
+document.addEventListener("keydown", function (e) {
+  if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) { e.preventDefault(); openCmd(); }
+  if (e.key === "Escape") closeCmd();
+});
+
+var taskWasRunning = false;
+function renderTask(task) {
+  var cap = $("taskCapsule");
+  if (!task || task.state === "idle") { cap.classList.remove("show"); return; }
+  var pct = clampPct(task.percent);
+  cap.classList.add("show");
+  $("taskPct").textContent = Math.round(pct) + "%";
+  $("taskRingFg").style.strokeDashoffset = String(100.5 * (1 - pct / 100));
+  $("taskRingFg").style.stroke = task.state === "failed" || task.state === "interrupted" ? "#EF4444"
+    : task.state === "completed" ? "#10B981" : "#2563EB";
+  $("taskMain").textContent = task.state === "running"
+    ? ("串行任务 " + (Number(task.index) + 1) + "/" + task.total + "：" + (task.current || ""))
+    : (task.message || task.state);
+  $("taskSub").textContent = task.state === "running" ? "后台串行执行中 · 点击看日志" : "点击看日志";
+  var lines = Array.isArray(task.logTail) ? task.logTail : [];
+  var logEl = $("taskLog");
+  logEl.textContent = lines.length ? lines.join("\n") : "暂无任务日志。";
+  logEl.scrollTop = logEl.scrollHeight;
+  if (taskWasRunning && task.state !== "running") {
+    toast(task.state === "completed" ? "ok" : "err", task.message || ("任务状态：" + task.state));
+    loadStatus();
+  }
+  taskWasRunning = task.state === "running";
+}
+$("taskCapsule").addEventListener("click", function () { $("taskDrawer").classList.toggle("show"); });
+
+$("btnMirrorBench").addEventListener("click", function () {
+  var btn = this; hideResult("mirrorResult"); setBusy(btn, true, "并发测速中…");
+  $("mirrorHint").textContent = "正在并发测速（约数秒）…";
+  api("/api/mirrors/bench", { method: "POST" }).then(function (res) {
+    var rows = Array.isArray(res.results) ? res.results : [];
+    var maxMs = 1;
+    rows.forEach(function (r) { if (r.reachable && r.latencyMs > maxMs) maxMs = r.latencyMs; });
+    $("mirrorBox").innerHTML = rows.map(function (r) {
+      var w = r.reachable ? Math.max(6, 100 - (r.latencyMs / maxMs) * 88) : 2;
+      return '<div class="mirror-row"><span>' + esc(r.name) +
+        ' <span class="badge ' + (r.reachable ? "green" : "red") + '">' + (r.reachable ? r.latencyMs + " ms" : "不可达") + "</span></span>" +
+        (r.reachable ? '<button type="button" class="btn small" data-mirror="' + esc(r.id) + '">一键应用</button>' : "<span></span>") +
+        '<div class="mirror-bar"><i style="width:' + w + '%"></i></div></div>';
+    }).join("") || '<div class="empty">无测速结果</div>';
+    $("mirrorHint").textContent = res.message || "测速完成";
+    $("mirrorBox").querySelectorAll("[data-mirror]").forEach(function (el) {
+      el.addEventListener("click", function () {
+        postAction({ action: "mirrorApply", id: el.dataset.mirror })
+          .then(function (r2) { reportResult("mirrorResult", r2, "已应用"); })
+          .catch(function (err) { reportError("mirrorResult", err); });
+      });
+    });
+  }).catch(function (err) { reportError("mirrorResult", err); $("mirrorHint").textContent = "测速失败"; })
+  .then(function () { setBusy(btn, false); });
+});
+
+$("btnProfileExport").addEventListener("click", function () {
+  var btn = this;
+  confirmDialog("导出配置胶囊", "将导出 VS Code 设置/扩展清单、Git 非敏感配置与代码模板到 U 盘 LabProfile.zip（不含密钥）。若已存在同名文件将覆盖。", "导出", false)
+  .then(function (yes) {
+    if (!yes) return;
+    setBusy(btn, true, "导出中…");
+    postAction({ action: "profileExport", usbPath: $("usbPath").value.trim(), confirm: true })
+      .then(function (res) { reportResult("profileResult", res, "胶囊已导出"); })
+      .catch(function (err) { reportError("profileResult", err); })
+      .then(function () { setBusy(btn, false); });
+  });
+});
+$("btnProfileImport").addEventListener("click", function () {
+  var btn = this;
+  confirmDialog("导入配置胶囊", "将从 U 盘 LabProfile.zip 恢复 VS Code 设置（原文件自动备份）、Git 非敏感配置与模板，并尝试安装扩展清单。", "导入", false)
+  .then(function (yes) {
+    if (!yes) return;
+    setBusy(btn, true, "导入中…");
+    postAction({ action: "profileImport", usbPath: $("usbPath").value.trim(), confirm: true })
+      .then(function (res) { reportResult("profileResult", res, "胶囊已导入"); })
+      .catch(function (err) { reportError("profileResult", err); })
+      .then(function () { setBusy(btn, false); });
+  });
+});
+
+function loadLanTexts() {
+  return api("/api/lan/text").then(function (res) {
+    var texts = Array.isArray(res.texts) ? res.texts : [];
+    $("lanTextList").innerHTML = texts.length ? texts.map(function (x) {
+      return '<div class="text-item">' + esc(x.text) + "<small>" + esc(x.time) + "</small></div>";
+    }).join("") : '<div class="empty">暂无文字，手机扫码页发送后会出现在这里。</div>';
+  }).catch(function () {});
+}
+$("btnTextRefresh").addEventListener("click", loadLanTexts);
+$("btnTextSend").addEventListener("click", function () {
+  var v = $("lanTextInput").value.trim();
+  if (!v) { toast("warn", "先输入文字"); return; }
+  api("/api/lan/text", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: v }) }).then(function () {
+    $("lanTextInput").value = ""; toast("ok", "已发送到手机端"); loadLanTexts();
+  }).catch(function (err) { toast("err", err.message); });
+});
+setInterval(function () { if ($("page-lan").classList.contains("active")) loadLanTexts(); }, 5000);
 </script>
 </body>
 </html>

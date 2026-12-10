@@ -514,7 +514,7 @@ function New-LabPreRunBackup {
         }
         $manifest = [ordered]@{
             format = "LabBoostPreRunBackup"
-            version = "5.0.0"
+            version = "5.1.0"
             createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             computerName = $env:COMPUTERNAME
             userName = $env:USERNAME
@@ -569,7 +569,7 @@ function Get-LabDiagnosticData {
     }
     return [ordered]@{
         GeneratedAt       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.0.0" }
+        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.1.0" }
         RootDir           = $RootDir
         LogFile           = $script:LabLogFile
         BackupDirectory   = $script:LabBackupDirectory

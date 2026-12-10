@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.1.0
+
+- 必修：Web 多选课程单任务队列串行 + 状态文件/`/api/status` 实时日志；killPort 受保护白名单拒绝强杀；手机 LAN 页双向文件 + `/text` 文字剪贴板（内存 20 条，Token）。
+- 新增：`/api/mirrors/bench` 镜像测速雷达与一键应用；U 盘配置胶囊 LabProfile.zip 导出/导入（无密钥）。
+- UI：液态玻璃 mesh 渐变/双层高光/弹簧曲线、Toast+自定义确认、Ctrl+K 命令面板、三主题、悬浮任务胶囊。
+
 ## 5.0.0
 
 大版本：本地 Web 控制台 + 单入口目录重构（静态验证通过，未在 Windows 实机验证）：

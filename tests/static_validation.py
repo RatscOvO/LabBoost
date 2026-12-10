@@ -13,7 +13,7 @@ required = ["启动-LabBoost.bat","README.md","LICENSE","docs/CHANGELOG.md","too
 missing=[x for x in required if not (root/x).is_file()]
 if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
 config=json.loads((root/"app/config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"]=="5.0.0"
+assert config["meta"]["version"]=="5.1.0"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -80,13 +80,13 @@ import re as _re
 assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
 bat = (root/"启动-LabBoost.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v5.0.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+assert "title LabBoost v5.1.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
 assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
 changelog = (root/"docs/CHANGELOG.md").read_text(encoding="utf-8")
-assert "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
+assert "## 5.1.0" in changelog and "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
 readme = (root/"README.md").read_text(encoding="utf-8")
-assert "v5.0.0" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
+assert "v5.1.0" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
 # v4.4.0 断言
 assert "CoursePreset" in main and "Invoke-LabCoursePreset" in dev and "coursePresets" in config
 assert "Invoke-LabHomeworkPackager" in toolkit and "[[WARN]" not in toolkit
@@ -105,3 +105,14 @@ assert "#F4F7FB" in html and "backdrop-filter" in html and "X-LabBoost-Token" in
 assert "http://" not in html.replace("http://127.0.0.1", "") and "https://" not in html, "前端不得引用外部资源"
 assert "--cli" in bat and "app\\LabBoost.ps1" in bat
 print("LabBoost Python 静态验证通过")
+
+# v5.1.0 断言
+for needle in ["Start-LabQueuedTasks", "web-task-status.json", "Test-LabProtectedProcess",
+               "/api/mirrors/bench", "Invoke-LabMirrorBench", "LabProfile.zip",
+               "Export-LabProfileCapsule", "Import-LabProfileCapsule", '"/text"', "LabLanTexts"]:
+    assert needle in webui, f"WebUI v5.1 缺少：{needle}"
+assert "foreach ($preset in $presets)" not in webui, "多选课程仍并发启动"
+for needle in ["cubic-bezier(0.34,1.56,0.64,1)", "cmdBack", "taskCapsule", "themeSelect",
+               "labboost-theme", "btnMirrorBench", "btnProfileExport", "lanTextInput"]:
+    assert needle in html, f"前端 v5.1 缺少：{needle}"
+assert "alert(" not in html and "confirm(" not in html.replace("confirmDialog", ""), "前端仍有原生弹窗"

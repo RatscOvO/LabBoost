@@ -13,7 +13,7 @@ $required = @(
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $RootDir $_) -PathType Leaf) })
 if ($missing.Count -gt 0) { throw "缺少必需文件：$($missing -join '、')" }
 $config = Get-Content -LiteralPath (Join-Path $RootDir "app\config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($config.meta.version -ne "5.0.0") { throw "config.json 版本不是 5.0.0" }
+if ($config.meta.version -ne "5.1.0") { throw "config.json 版本不是 5.1.0" }
 $parseErrors = [System.Collections.Generic.List[string]]::new()
 foreach ($file in @(Get-ChildItem -LiteralPath $RootDir -Recurse -Filter "*.ps1" -File)) {
     $tokens = $null; $errors = $null

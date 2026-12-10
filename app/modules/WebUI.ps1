@@ -1,4 +1,4 @@
-﻿# LabBoost v5.0.0 本地 Web 控制台后端
+﻿# LabBoost v5.1.0 本地 Web 控制台后端
 # 安全边界：HttpListener 仅绑定 127.0.0.1 随机高端口；每次启动生成高熵 Token，
 # 所有 /api/* 必须带 X-LabBoost-Token（或 ?token= 仅用于浏览器下载链接）；
 # 写操作仅 POST。局域网秒传是独立 TcpListener（用户显式启动，独立 Token + LabDrop 隔离）。
@@ -6,6 +6,7 @@
 
 $script:LabWebState = $null
 $script:LabLanState = $null
+$script:LabLanTexts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
 
 function New-LabWebToken {
     $bytes = New-Object byte[] 32
@@ -138,7 +139,7 @@ function Get-LabWebMetrics {
     } catch {}
     return @{
         ok = $true
-        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.0.0" }
+        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.1.0" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
         memoryPercent = $memPct
@@ -151,6 +152,7 @@ function Get-LabWebMetrics {
         safetyNotes = @($notes)
         comparison = $comparison
         logTail = $logTail
+        task = (Get-LabWebTaskStatus -RootDir $RootDir)
     }
 }
 
@@ -182,8 +184,7 @@ function Get-LabWebCourses {
 }
 
 function Get-LabWebProcesses {
-    $protectedNames = @("system", "idle", "registry", "smss", "csrss", "wininit", "winlogon",
-        "services", "lsass", "svchost", "dwm", "explorer", "fontdrvhost", "sihost", "ctfmon")
+    param($Config = $null)
     $procs = @()
     try {
         $perf = @{}
@@ -195,7 +196,7 @@ function Get-LabWebProcesses {
         $list = @(Get-Process -ErrorAction SilentlyContinue |
             Sort-Object WorkingSet64 -Descending | Select-Object -First 30)
         foreach ($proc in $list) {
-            $isProtected = ($proc.Id -le 4) -or ($protectedNames -contains $proc.ProcessName.ToLowerInvariant()) -or ($proc.Id -eq $PID)
+            $isProtected = (Test-LabProtectedProcess -TargetPid ([int]$proc.Id) -Config $Config).protected
             $cpuPct = if ($perf.ContainsKey([int]$proc.Id)) { $perf[[int]$proc.Id] } else { -1 }
             $procs += @{
                 pid = [int]$proc.Id; name = [string]$proc.ProcessName
@@ -212,7 +213,7 @@ function Get-LabWebProcesses {
             Where-Object { $watch -contains $_.LocalPort })) {
             $pname = ""
             try { $pname = (Get-Process -Id $conn.OwningProcess -ErrorAction Stop).ProcessName } catch {}
-            $ports += @{ port = [int]$conn.LocalPort; pid = [int]$conn.OwningProcess; process = $pname }
+            $ports += @{ port = [int]$conn.LocalPort; pid = [int]$conn.OwningProcess; process = $pname; protected = [bool](Test-LabProtectedProcess -TargetPid ([int]$conn.OwningProcess) -Config $Config).protected }
         }
     } catch {}
     return @{ ok = $true; processes = $procs; ports = $ports }
@@ -386,7 +387,7 @@ function Start-LabLanDrop {
     } catch {}
     $state = [hashtable]::Synchronized(@{
         Running = $true; Port = $port; Token = $token; Dir = $dir
-        Url = "http://${lanIp}:${port}/?token=$token"; Listener = $listener
+        Url = "http://${lanIp}:${port}/?token=$token"; Listener = $listener; Texts = $script:LabLanTexts
     })
     $script:LabLanState = $state
     $runspace = [runspacefactory]::CreateRunspace()
@@ -438,8 +439,76 @@ function Start-LabLanDrop {
                 }
                 $pathOnly = ($target -split "\?")[0]
                 if ($method -eq "GET" -and $pathOnly -eq "/") {
-                    $html = "<!doctype html><html lang='zh'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>LabDrop 秒传</title><style>body{font-family:sans-serif;background:#F4F7FB;padding:24px} .card{background:rgba(255,255,255,.85);border-radius:16px;padding:20px} button{background:#2563EB;color:#fff;border:0;border-radius:10px;padding:10px 18px}</style></head><body><div class='card'><h2>LabDrop 局域网秒传</h2><p>选择文件上传到电脑 LabDrop_共享目录</p><input type='file' id='f'><button onclick='up()'>上传</button><p id='m'></p></div><script>async function up(){var f=document.getElementById('f').files[0];if(!f)return;document.getElementById('m').textContent='上传中...';var r=await fetch('/upload?name='+encodeURIComponent(f.name)+'&token=$($state.Token)',{method:'POST',body:f});document.getElementById('m').textContent=await r.text();}</script></body></html>"
+                    $html = @'
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabDrop 秒传 2.5</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#0F172A;min-height:100vh;padding:18px;
+background:radial-gradient(600px 400px at 15% 0%,rgba(56,189,248,.35),transparent 60%),radial-gradient(500px 380px at 90% 20%,rgba(16,185,129,.28),transparent 60%),linear-gradient(150deg,#F4F7FB,#EBF1FA)}
+.card{background:rgba(255,255,255,.78);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.9);
+box-shadow:inset 0 1px 0 #fff,0 12px 32px rgba(37,99,235,.12);border-radius:20px;padding:20px;margin:0 auto 14px;max-width:640px}
+h2{margin:0 0 6px;font-size:20px}h3{margin:0 0 10px;font-size:16px}p{color:#64748B;font-size:13.5px;line-height:1.6}
+button{background:linear-gradient(135deg,#2563EB,#3B82F6);color:#fff;border:0;border-radius:12px;padding:11px 18px;font-size:15px;transition:transform .35s cubic-bezier(0.34,1.56,0.64,1)}
+button:active{transform:scale(.96)}input[type=file]{width:100%;margin:8px 0}textarea{width:100%;min-height:84px;border:1px solid rgba(148,163,184,.4);
+border-radius:12px;padding:11px;font:inherit;background:rgba(255,255,255,.9)}
+.file{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid rgba(148,163,184,.2);font-size:14px}
+.file span{flex:1;word-break:break-all}.file a{color:#2563EB;text-decoration:none;font-weight:600;white-space:nowrap}
+.txt{background:rgba(37,99,235,.07);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;word-break:break-all;font-size:14px}
+.txt small{display:block;color:#64748B;margin-top:5px}.msg{font-size:13.5px;color:#065F46;min-height:20px}
+</style></head><body>
+<div class="card"><h2>LabDrop 局域网秒传 2.5</h2><p>手机与电脑双向传文件、传文字（同一局域网，Token 鉴权）。</p>
+<input type="file" id="f"><button onclick="up()">上传到电脑</button><p class="msg" id="m"></p></div>
+<div class="card"><h3>电脑 LabDrop 文件（点下载到手机）</h3><div id="files">加载中…</div>
+<button onclick="loadFiles()" style="margin-top:10px">刷新列表</button></div>
+<div class="card"><h3>文字 / 代码剪贴板秒传</h3><textarea id="tx" placeholder="粘贴链接、报错或代码片段…"></textarea>
+<button onclick="sendText()" style="margin-top:10px">发送到电脑</button><div id="texts"></div></div>
+<script>
+var token=new URLSearchParams(location.search).get("token")||"";
+function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function fmt(n){n=Number(n);if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB"}
+async function up(){var f=document.getElementById("f").files[0];if(!f)return;var m=document.getElementById("m");m.textContent="上传中…";
+try{var r=await fetch("/upload?name="+encodeURIComponent(f.name)+"&token="+encodeURIComponent(token),{method:"POST",body:f});
+m.textContent=await r.text();loadFiles();}catch(e){m.textContent="上传失败："+e.message}}
+async function loadFiles(){try{var r=await fetch("/files?token="+encodeURIComponent(token));var d=await r.json();
+var el=document.getElementById("files");if(!d.files||!d.files.length){el.innerHTML="<p>暂无文件</p>";return}
+el.innerHTML=d.files.map(function(x){return "<div class=\"file\"><span>"+esc(x.name)+"<br><small>"+fmt(x.size)+"</small></span><a href=\"/download?f="+encodeURIComponent(x.name)+"&token="+encodeURIComponent(token)+"\">下载</a></div>"}).join("");
+}catch(e){document.getElementById("files").textContent="加载失败："+e.message}}
+async function loadTexts(){try{var r=await fetch("/text?token="+encodeURIComponent(token));var d=await r.json();
+document.getElementById("texts").innerHTML=(d.texts||[]).map(function(x){return "<div class=\"txt\">"+esc(x.text)+"<small>"+esc(x.time)+"</small></div>"}).join("")||"<p>暂无文字</p>";
+}catch(e){}}
+async function sendText(){var v=document.getElementById("tx").value.trim();if(!v)return;
+await fetch("/text?token="+encodeURIComponent(token),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:v})});
+document.getElementById("tx").value="";loadTexts();}
+loadFiles();loadTexts();setInterval(loadTexts,5000);
+</script></body></html>
+'@
                     Send-Resp $stream "200 OK" "text/html; charset=utf-8" ($utf8.GetBytes($html))
+                } elseif ($pathOnly -eq "/text" -and $method -eq "GET") {
+                    $arr = @()
+                    foreach ($item in @($state.Texts)) { $arr += @{ text = [string]$item.text; time = [string]$item.time } }
+                    $json = @{ ok = $true; texts = $arr } | ConvertTo-Json -Depth 4 -Compress
+                    Send-Resp $stream "200 OK" "application/json; charset=utf-8" ($utf8.GetBytes($json))
+                } elseif ($pathOnly -eq "/text" -and $method -eq "POST") {
+                    if ($contentLength -gt 65536) {
+                        Send-Resp $stream "413 Payload Too Large" "application/json; charset=utf-8" ($utf8.GetBytes('{"ok":false,"message":"文字超过 64 KB"}'))
+                        continue
+                    }
+                    $bodyBytes = New-Object byte[] ([int]$contentLength)
+                    $offset = 0
+                    while ($offset -lt $contentLength) {
+                        $read = $stream.Read($bodyBytes, $offset, [int]($contentLength - $offset))
+                        if ($read -le 0) { break }
+                        $offset += $read
+                    }
+                    $bodyText = $utf8.GetString($bodyBytes, 0, $offset)
+                    $textValue = $bodyText
+                    try { $parsed = $bodyText | ConvertFrom-Json -ErrorAction Stop; if ($parsed.text) { $textValue = [string]$parsed.text } } catch {}
+                    $textValue = $textValue.Trim()
+                    if ($textValue) {
+                        [void]$state.Texts.Insert(0, @{ text = $textValue; time = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") })
+                        while ($state.Texts.Count -gt 20) { $state.Texts.RemoveAt($state.Texts.Count - 1) }
+                    }
+                    $json = @{ ok = $true; count = $state.Texts.Count } | ConvertTo-Json -Compress
+                    Send-Resp $stream "200 OK" "application/json; charset=utf-8" ($utf8.GetBytes($json))
                 } elseif ($method -eq "POST" -and $pathOnly -eq "/upload") {
                     if ($contentLength -gt 500MB) {
                         Send-Resp $stream "413 Payload Too Large" "text/plain; charset=utf-8" ($utf8.GetBytes("文件超过 500 MB"))
@@ -511,9 +580,394 @@ function Stop-LabLanDrop {
         $script:LabLanState.Running = $false
         try { $script:LabLanState.Listener.Stop() } catch {}
         $script:LabLanState = $null
+$script:LabLanTexts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         return @{ ok = $true; implemented = $true; running = $false; message = "秒传已停止" }
     }
     return @{ ok = $true; implemented = $true; running = $false; message = "秒传未在运行" }
+}
+
+
+function Test-LabProtectedProcess {
+    # 受保护判定：系统关键进程 + config 教学/认证/系统白名单（strongProtectedPatterns + protectedPatterns）。
+    param([int]$TargetPid, $Config = $null)
+    if ($TargetPid -le 4) { return @{ protected = $true; name = "System"; reason = "系统进程（PID <= 4）" } }
+    if ($TargetPid -eq $PID) { return @{ protected = $true; name = "LabBoost"; reason = "LabBoost 自身进程" } }
+    $name = ""; $path = ""
+    try {
+        $proc = Get-Process -Id $TargetPid -ErrorAction Stop
+        $name = [string]$proc.ProcessName
+        try { $path = [string]$proc.Path } catch {}
+    } catch { return @{ protected = $false; name = ""; reason = "进程不存在" } }
+    $systemNames = @("system", "idle", "registry", "smss", "csrss", "wininit", "winlogon",
+        "services", "lsass", "svchost", "dwm", "explorer", "fontdrvhost", "sihost", "ctfmon",
+        "spoolsv", "searchindexer", "msmpeng", "securityhealthservice")
+    if ($systemNames -contains $name.ToLowerInvariant()) {
+        return @{ protected = $true; name = $name; reason = "系统关键进程白名单" }
+    }
+    try {
+        if ($Config -and $Config.bloatwareRules) {
+            $checkText = "$name $path"
+            foreach ($listName in @("strongProtectedPatterns", "protectedPatterns")) {
+                foreach ($pat in @($Config.bloatwareRules.$listName)) {
+                    if ($pat -and $checkText -match [string]$pat) {
+                        return @{ protected = $true; name = $name; reason = "教学/认证/系统软件白名单（$listName）" }
+                    }
+                }
+            }
+        }
+    } catch {}
+    return @{ protected = $false; name = $name; reason = "" }
+}
+
+function Get-LabWebTaskPaths {
+    param([string]$RootDir)
+    $logDir = Join-Path $RootDir "logs"
+    if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+    return @{ Dir = $logDir; Status = (Join-Path $logDir "web-task-status.json")
+              Log = (Join-Path $logDir "web-task.log"); Queue = (Join-Path $logDir "web-task-queue.json")
+              Runner = (Join-Path $logDir "web-task-runner.ps1") }
+}
+
+function Get-LabWebTaskStatus {
+    param([string]$RootDir)
+    $idle = @{ state = "idle"; kind = ""; current = ""; index = 0; total = 0; percent = 0; pid = 0; logTail = @(); message = "" }
+    try {
+        $paths = Get-LabWebTaskPaths -RootDir $RootDir
+        if (-not (Test-Path -LiteralPath $paths.Status -PathType Leaf)) { return $idle }
+        $st = [System.IO.File]::ReadAllText($paths.Status, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $state = [string]$st.state
+        if ($state -eq "running" -and [int]$st.pid -gt 0) {
+            $alive = $false
+            try { $alive = [bool](Get-Process -Id ([int]$st.pid) -ErrorAction Stop) } catch {}
+            if (-not $alive) { $state = "interrupted" }
+        }
+        if ($state -eq "running" -and [int]$st.pid -le 0 -and $st.updated) {
+            try {
+                if (((Get-Date) - [datetime]::Parse([string]$st.updated)).TotalSeconds -gt 120) { $state = "interrupted" }
+            } catch {}
+        }
+        $tail = @()
+        if (Test-Path -LiteralPath $paths.Log -PathType Leaf) {
+            $tail = @(Get-Content -LiteralPath $paths.Log -Tail 80 -Encoding UTF8 -ErrorAction SilentlyContinue)
+        }
+        return @{ state = $state; kind = [string]$st.kind; current = [string]$st.current
+                  index = [int]$st.index; total = [int]$st.total; percent = [int]$st.percent
+                  pid = [int]$st.pid; logTail = $tail; message = [string]$st.message }
+    } catch { return $idle }
+}
+
+function Start-LabQueuedTasks {
+    # 单任务队列：多选课程/武装串行执行，避免并发抢安装器锁、日志与 PATH。
+    param([string]$RootDir, [string]$MainScript, [string]$Kind, $Tasks)
+    $taskList = @($Tasks)
+    $paths = Get-LabWebTaskPaths -RootDir $RootDir
+    $existing = Get-LabWebTaskStatus -RootDir $RootDir
+    if ($existing.state -eq "running") {
+        return @{ ok = $false; implemented = $true; message = "已有任务在串行队列中运行（$($existing.current)），请等它完成"; data = @{ task = $existing } }
+    }
+    $queue = @{ kind = $Kind; mainScript = $MainScript; statusPath = $paths.Status; logPath = $paths.Log
+                tasks = @($taskList | ForEach-Object { @{ label = [string]$_.label; args = @($_.args | ForEach-Object { [string]$_ }) } }) }
+    [System.IO.File]::WriteAllText($paths.Queue, ($queue | ConvertTo-Json -Depth 6),
+        (New-Object System.Text.UTF8Encoding($true)))
+    [System.IO.File]::WriteAllText($paths.Log, "", (New-Object System.Text.UTF8Encoding($false)))
+    $runner = @'
+param([string]$QueuePath)
+$ErrorActionPreference = "Continue"
+$q = [System.IO.File]::ReadAllText($QueuePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$tasks = @($q.tasks)
+function Write-TaskStatus {
+    param([string]$State, [string]$Current, [int]$Index, [string]$Message)
+    $pct = 0
+    if ($tasks.Count -gt 0) { $pct = [int][math]::Round(100.0 * $Index / $tasks.Count) }
+    if ($State -eq "completed") { $pct = 100 }
+    $obj = @{ state = $State; kind = [string]$q.kind; current = $Current; index = $Index
+              total = $tasks.Count; percent = $pct; pid = $PID; message = $Message
+              updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") }
+    [System.IO.File]::WriteAllText([string]$q.statusPath, ($obj | ConvertTo-Json -Depth 4),
+        (New-Object System.Text.UTF8Encoding($false)))
+}
+$psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+$failures = 0
+for ($i = 0; $i -lt $tasks.Count; $i++) {
+    $task = $tasks[$i]
+    Write-TaskStatus -State "running" -Current ([string]$task.label) -Index $i -Message "串行执行中（$($i + 1)/$($tasks.Count)）"
+    Add-Content -LiteralPath ([string]$q.logPath) -Encoding UTF8 -Value ("==== [{0}] {1} ====" -f (Get-Date).ToString("HH:mm:ss"), $task.label)
+    $outFile = [string]$q.logPath + ".out"; $errFile = [string]$q.logPath + ".err"
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + [string]$q.mainScript + '"')) + @($task.args)
+    try {
+        $proc = Start-Process -FilePath $psExe -ArgumentList $argList -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        foreach ($f in @($outFile, $errFile)) {
+            if (Test-Path -LiteralPath $f) {
+                Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue |
+                    Add-Content -LiteralPath ([string]$q.logPath) -Encoding UTF8
+                Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if ($proc.ExitCode -ne 0) { $failures++; Add-Content -LiteralPath ([string]$q.logPath) -Encoding UTF8 -Value ("[退出码 $($proc.ExitCode)] $($task.label)") }
+    } catch {
+        $failures++
+        Add-Content -LiteralPath ([string]$q.logPath) -Encoding UTF8 -Value ("[启动失败] $($task.label)：$($_.Exception.Message)")
+    }
+}
+if ($failures -eq 0) {
+    Write-TaskStatus -State "completed" -Current "" -Index $tasks.Count -Message "全部串行任务完成"
+} else {
+    Write-TaskStatus -State "failed" -Current "" -Index $tasks.Count -Message "$failures 个任务失败，详见日志"
+}
+'@
+    [System.IO.File]::WriteAllText($paths.Runner, $runner, (New-Object System.Text.UTF8Encoding($true)))
+    $init = @{ state = "running"; kind = $Kind; current = [string]$taskList[0].label; index = 0
+               total = $taskList.Count; percent = 0; pid = 0; message = "串行队列已启动"
+               updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") }
+    [System.IO.File]::WriteAllText($paths.Status, ($init | ConvertTo-Json -Depth 4),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    $proc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($paths.Runner)`"", "-QueuePath", "`"$($paths.Queue)`"") -PassThru -WindowStyle Hidden
+    return @{ ok = $true; implemented = $true
+              message = "已加入串行任务队列（共 $($taskList.Count) 项，逐个执行不并发），进度见右下角任务胶囊"
+              data = @{ pid = $proc.Id; total = $taskList.Count } }
+}
+
+function Get-LabMirrorProbeList {
+    param($Config)
+    $list = [System.Collections.Generic.List[object]]::new()
+    $seen = @{}
+    $add = {
+        param($Id, $Name, $Url, $Type)
+        if (-not $seen.ContainsKey($Id)) { $seen[$Id] = $true; $list.Add(@{ id = $Id; name = $Name; url = $Url; type = $Type }) }
+    }
+    try {
+        foreach ($probe in @($Config.mirrorProbes)) { & $add ([string]$probe.id) ([string]$probe.name) ([string]$probe.url) ([string]$probe.type) }
+    } catch {}
+    & $add "tuna" "清华大学 TUNA" "https://mirrors.tuna.tsinghua.edu.cn/" "cn_mirror"
+    & $add "ustc" "中科大 USTC" "https://mirrors.ustc.edu.cn/" "cn_mirror"
+    & $add "aliyun" "阿里云镜像" "https://mirrors.aliyun.com/" "cn_mirror"
+    & $add "npmmirror" "阿里云 npmmirror" "https://registry.npmmirror.com/" "cn_mirror"
+    & $add "pypi_tuna" "PyPI 清华源" "https://pypi.tuna.tsinghua.edu.cn/simple/" "cn_mirror"
+    & $add "gh_proxy_org" "GitHub 代理 gh-proxy.org" "https://gh-proxy.org/" "github_proxy"
+    & $add "ghfast" "GitHub 代理 ghfast.top" "https://ghfast.top/" "github_proxy"
+    & $add "github_direct" "GitHub 直连" "https://github.com/robots.txt" "direct"
+    return @($list)
+}
+
+function Invoke-LabMirrorBench {
+    param($Config)
+    $probes = @(Get-LabMirrorProbeList -Config $Config)
+    $pool = [runspacefactory]::CreateRunspacePool(1, [math]::Min(8, $probes.Count))
+    $pool.Open()
+    $jobs = @()
+    $script = {
+        param($Probe)
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $ok = $false; $code = 0; $err = ""
+        try {
+            $req = [System.Net.HttpWebRequest]::Create([string]$Probe.url)
+            $req.Method = "HEAD"; $req.Timeout = 3500; $req.ReadWriteTimeout = 3500
+            $req.AllowAutoRedirect = $true; $req.UserAgent = "LabBoost/5.1"
+            $resp = $req.GetResponse(); $code = [int]$resp.StatusCode; $resp.Close()
+            $ok = ($code -ge 200 -and $code -lt 400)
+        } catch {
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode; $ok = ($code -ge 200 -and $code -lt 400) }
+            $err = $_.Exception.Message
+        }
+        $sw.Stop()
+        return @{ id = [string]$Probe.id; name = [string]$Probe.name; url = [string]$Probe.url
+                  type = [string]$Probe.type; reachable = [bool]$ok
+                  latencyMs = if ($ok) { [int]$sw.ElapsedMilliseconds } else { 9999 }
+                  statusCode = $code; error = $err }
+    }
+    foreach ($probe in $probes) {
+        $ps = [powershell]::Create(); $ps.RunspacePool = $pool
+        [void]$ps.AddScript($script).AddArgument($probe)
+        $jobs += @{ PS = $ps; Handle = $ps.BeginInvoke() }
+    }
+    $results = @()
+    foreach ($job in $jobs) {
+        try { $results += @($job.PS.EndInvoke($job.Handle)) } catch {}
+        $job.PS.Dispose()
+    }
+    $pool.Close(); $pool.Dispose()
+    $ranked = @($results | Sort-Object @{ Expression = { if ($_.reachable) { 0 } else { 1 } } }, latencyMs)
+    $best = @($ranked | Where-Object { $_.reachable }) | Select-Object -First 1
+    return @{ ok = $true; implemented = $true; results = $ranked
+              best = $best; message = if ($best) { "最快可用源：$($best.name)（$($best.latencyMs) ms）" } else { "全部节点不可达，请检查校园网认证" } }
+}
+
+function Invoke-LabMirrorApply {
+    param($Body, $Config, [string]$RootDir)
+    $id = [string]$Body.id
+    $probe = @(Get-LabMirrorProbeList -Config $Config | Where-Object { $_.id -eq $id }) | Select-Object -First 1
+    if (-not $probe) { return @{ ok = $false; implemented = $true; message = "未知镜像源：$id" } }
+    $prefer = if ($probe.type -eq "direct") { "force_direct" } else { "force_cn" }
+    try { $Config.settings.preferDomesticMirror = $prefer } catch {}
+    if ($probe.type -eq "github_proxy") {
+        try { $Config.settings | Add-Member -NotePropertyName "preferredGitHubProxy" -NotePropertyValue $probe.url -Force } catch {}
+    }
+    $persisted = $false
+    $configPath = Join-Path $RootDir "config.json"
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            Copy-Item -LiteralPath $configPath -Destination ($configPath + ".bak") -Force
+            [System.IO.File]::WriteAllText($configPath, ($Config | ConvertTo-Json -Depth 12),
+                (New-Object System.Text.UTF8Encoding($false)))
+            $persisted = $true
+        } catch {}
+    }
+    return @{ ok = $true; implemented = $true
+              message = "已应用最优源 $($probe.name)：preferDomesticMirror=$prefer" + $(if ($persisted) { "（已写入 config.json，原文件备份 .bak）" } else { "（仅本次运行生效，未找到可写 config.json）" }) }
+}
+
+function Get-LabUsbRoot {
+    param([string]$Requested)
+    if (-not [string]::IsNullOrWhiteSpace($Requested)) {
+        $full = [System.IO.Path]::GetFullPath($Requested)
+        if (-not (Test-Path -LiteralPath $full)) { throw "指定路径不存在：$full" }
+        return $full
+    }
+    foreach ($drive in [System.IO.DriveInfo]::GetDrives()) {
+        if ($drive.IsReady -and $drive.DriveType -eq [System.IO.DriveType]::Removable) { return $drive.RootDirectory.FullName }
+    }
+    throw "未检测到 U 盘，请插入后重试或填写 U 盘路径"
+}
+
+function Export-LabProfileCapsule {
+    param($Body)
+    $usb = Get-LabUsbRoot -Requested ([string]$Body.usbPath)
+    $dest = Join-Path $usb "LabProfile.zip"
+    if ((Test-Path -LiteralPath $dest) -and -not $Body.confirm) {
+        return @{ ok = $false; implemented = $true; message = "$dest 已存在，覆盖需要 confirm=true" }
+    }
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("LabProfile_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    $included = [System.Collections.Generic.List[string]]::new()
+    try {
+        $settings = Join-Path $env:APPDATA "Code\User\settings.json"
+        if (Test-Path -LiteralPath $settings -PathType Leaf) {
+            New-Item -ItemType Directory -Path (Join-Path $stage "vscode") -Force | Out-Null
+            Copy-Item -LiteralPath $settings -Destination (Join-Path $stage "vscode\settings.json")
+            $included.Add("VS Code settings.json")
+        }
+        $extensions = @()
+        $code = Get-Command "code.cmd" -ErrorAction SilentlyContinue
+        if (-not $code) { $code = Get-Command "code" -ErrorAction SilentlyContinue }
+        if ($code) { try { $extensions = @(& $code.Source --list-extensions 2>$null) } catch {} }
+        if ($extensions.Count -eq 0) {
+            $extDir = Join-Path $env:USERPROFILE ".vscode\extensions"
+            if (Test-Path -LiteralPath $extDir) {
+                $extensions = @(Get-ChildItem -LiteralPath $extDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            }
+        }
+        New-Item -ItemType Directory -Path (Join-Path $stage "vscode") -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $stage "vscode\extensions.txt"), ($extensions -join "`r`n"),
+            (New-Object System.Text.UTF8Encoding($false)))
+        $included.Add("VS Code 扩展清单（$($extensions.Count) 项）")
+        $gitLines = [System.Collections.Generic.List[string]]::new()
+        $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
+        if ($git) {
+            foreach ($line in @(& $git.Source config --global --list 2>$null)) {
+                if ($line -match '(?i)token|password|credential|secret|auth') { continue }
+                if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=') { $gitLines.Add($line) }
+            }
+        }
+        [System.IO.File]::WriteAllText((Join-Path $stage "git-config.txt"), ($gitLines -join "`r`n"),
+            (New-Object System.Text.UTF8Encoding($false)))
+        $included.Add("Git 非敏感配置（$($gitLines.Count) 项，已过滤凭据/密钥）")
+        foreach ($tplRoot in @((Join-Path ([Environment]::GetFolderPath("Desktop")) "AlgoTemplates"),
+                               (Join-Path $env:USERPROFILE "LabTemplates"))) {
+            if (Test-Path -LiteralPath $tplRoot) {
+                $tplDest = Join-Path $stage ("templates\" + (Split-Path -Leaf $tplRoot))
+                New-Item -ItemType Directory -Path $tplDest -Force | Out-Null
+                Get-ChildItem -LiteralPath $tplRoot -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Length -lt 5MB } | ForEach-Object {
+                        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $tplDest $_.Name) -Force
+                    }
+                $included.Add("代码模板：$(Split-Path -Leaf $tplRoot)")
+            }
+        }
+        $manifest = @{ created = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"); included = @($included)
+                       note = "不包含任何密钥/Token/凭据" }
+        [System.IO.File]::WriteAllText((Join-Path $stage "manifest.json"), ($manifest | ConvertTo-Json -Depth 4),
+            (New-Object System.Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
+        Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $dest -CompressionLevel Optimal
+        return @{ ok = $true; implemented = $true; message = "配置胶囊已导出：$dest（$($included -join "；")）"; data = @{ zip = $dest } }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Import-LabProfileCapsule {
+    param($Body)
+    $usb = Get-LabUsbRoot -Requested ([string]$Body.usbPath)
+    $zip = Join-Path $usb "LabProfile.zip"
+    if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) {
+        return @{ ok = $false; implemented = $true; message = "未找到 $zip" }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -match '(^|/)\.\.(/|$)' -or [System.IO.Path]::IsPathRooted($entry.FullName)) {
+                return @{ ok = $false; implemented = $true; message = "胶囊含不安全路径条目，拒绝导入：$($entry.FullName)" }
+            }
+        }
+    } finally { $archive.Dispose() }
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("LabProfileIn_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    $done = [System.Collections.Generic.List[string]]::new()
+    try {
+        Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+        $settingsSrc = Join-Path $stage "vscode\settings.json"
+        if (Test-Path -LiteralPath $settingsSrc -PathType Leaf) {
+            $settingsDst = Join-Path $env:APPDATA "Code\User\settings.json"
+            New-Item -ItemType Directory -Path (Split-Path -Parent $settingsDst) -Force | Out-Null
+            if (Test-Path -LiteralPath $settingsDst) {
+                Copy-Item -LiteralPath $settingsDst -Destination ($settingsDst + ".bak-" + (Get-Date).ToString("yyyyMMddHHmmss")) -Force
+            }
+            Copy-Item -LiteralPath $settingsSrc -Destination $settingsDst -Force
+            $done.Add("VS Code settings.json（原文件已备份）")
+        }
+        $gitFile = Join-Path $stage "git-config.txt"
+        $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
+        if ($git -and (Test-Path -LiteralPath $gitFile -PathType Leaf)) {
+            foreach ($line in @(Get-Content -LiteralPath $gitFile -Encoding UTF8)) {
+                if ($line -match '(?i)token|password|credential|secret|auth') { continue }
+                if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=(.+)$') {
+                    & $git.Source config --global $Matches[1] $Matches[2] 2>$null
+                }
+            }
+            $done.Add("Git 非敏感配置")
+        }
+        $tplRoot = Join-Path $stage "templates"
+        if (Test-Path -LiteralPath $tplRoot) {
+            foreach ($dir in @(Get-ChildItem -LiteralPath $tplRoot -Directory -ErrorAction SilentlyContinue)) {
+                $dst = Join-Path ([Environment]::GetFolderPath("Desktop")) $dir.Name
+                New-Item -ItemType Directory -Path $dst -Force | Out-Null
+                Get-ChildItem -LiteralPath $dir.FullName -File -ErrorAction SilentlyContinue | ForEach-Object {
+                    $target = Join-Path $dst $_.Name
+                    if (-not (Test-Path -LiteralPath $target)) { Copy-Item -LiteralPath $_.FullName -Destination $target }
+                }
+            }
+            $done.Add("代码模板（不覆盖已有文件）")
+        }
+        $extFile = Join-Path $stage "vscode\extensions.txt"
+        if (Test-Path -LiteralPath $extFile -PathType Leaf) {
+            $exts = @(Get-Content -LiteralPath $extFile -Encoding UTF8 | Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9._-]*$' })
+            $code = Get-Command "code.cmd" -ErrorAction SilentlyContinue
+            if (-not $code) { $code = Get-Command "code" -ErrorAction SilentlyContinue }
+            if ($code -and $exts.Count -gt 0) {
+                foreach ($ext in $exts) { & $code.Source --install-extension $ext 2>$null | Out-Null }
+                $done.Add("VS Code 扩展安装尝试 $($exts.Count) 项（结果以 VS Code 为准）")
+            } else {
+                $done.Add("扩展清单 $($exts.Count) 项（未找到 code 命令，未自动安装）")
+            }
+        }
+        return @{ ok = $true; implemented = $true; message = "配置胶囊已导入：$($done -join "；")" }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Invoke-LabWebAction {
@@ -522,27 +976,21 @@ function Invoke-LabWebAction {
     switch ($action) {
         "arm" {
             if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "一键武装需要 confirm=true 二次确认" } }
-            $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
             $mainScript = Join-Path $RootDir "LabBoost.ps1"
             if (-not (Test-Path -LiteralPath $mainScript) -and $MainScriptPath) { $mainScript = $MainScriptPath }
             if (-not (Test-Path -LiteralPath $mainScript)) { return @{ ok = $false; implemented = $false; message = "未找到主脚本，无法启动流水线子进程" } }
-            $proc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$mainScript`"", "-Auto", "-Yes") -PassThru
-            return @{ ok = $true; implemented = $true; message = "全自动流水线已在独立进程启动（PID $($proc.Id)），进度见仪表盘日志"; data = @{ pid = $proc.Id } }
+            return Start-LabQueuedTasks -RootDir $RootDir -MainScript $mainScript -Kind "arm" `
+                -Tasks @(@{ label = "一键机房武装"; args = @("-Auto", "-Yes") })
         }
         "course" {
             if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "课程部署需要 confirm=true 二次确认" } }
             $presets = @($Body.presets | ForEach-Object { [string]$_ } | Where-Object { $_ -in @("cpp", "java", "python", "web", "algo") })
             if ($presets.Count -eq 0) { return @{ ok = $false; implemented = $true; message = "未选择有效课程预设" } }
-            $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
             $mainScript = Join-Path $RootDir "LabBoost.ps1"
             if (-not (Test-Path -LiteralPath $mainScript) -and $MainScriptPath) { $mainScript = $MainScriptPath }
             if (-not (Test-Path -LiteralPath $mainScript)) { return @{ ok = $false; implemented = $false; message = "未找到主脚本，无法启动课程子进程" } }
-            $pids = @()
-            foreach ($preset in $presets) {
-                $proc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$mainScript`"", "-CoursePreset", $preset, "-Yes") -PassThru
-                $pids += $proc.Id
-            }
-            return @{ ok = $true; implemented = $true; message = "课程预设已启动：$($presets -join ', ')（进程 $($pids -join ', ')）"; data = @{ pids = $pids } }
+            $tasks = @($presets | ForEach-Object { @{ label = "课程预设 $_"; args = @("-CoursePreset", $_, "-Yes") } })
+            return Start-LabQueuedTasks -RootDir $RootDir -MainScript $mainScript -Kind "course" -Tasks $tasks
         }
         "homework" {
             $zip = Invoke-LabHomeworkPackager -SourceDir ([string]$Body.sourceDir) `
@@ -558,34 +1006,42 @@ function Invoke-LabWebAction {
         "lanStop" { return Stop-LabLanDrop }
         "killProcess" {
             $targetPid = [int]$Body.pid
-            $radar = Get-LabWebProcesses
-            $entry = @($radar.processes | Where-Object { $_.pid -eq $targetPid }) | Select-Object -First 1
-            if ($entry -and $entry.protected) {
-                return @{ ok = $false; implemented = $true; message = "PID $targetPid 是受保护进程，拒绝查杀" }
-            }
-            if ($targetPid -le 4 -or $targetPid -eq $PID) {
-                return @{ ok = $false; implemented = $true; message = "拒绝查杀系统/自身进程" }
+            $check = Test-LabProtectedProcess -TargetPid $targetPid -Config $Config
+            if ($check.protected) {
+                return @{ ok = $false; implemented = $true; message = "PID $targetPid（$($check.name)）受保护：$($check.reason)，拒绝查杀" }
             }
             try {
                 Stop-Process -Id $targetPid -Force -ErrorAction Stop
-                return @{ ok = $true; implemented = $true; message = "已终止 PID $targetPid" }
+                return @{ ok = $true; implemented = $true; message = "已终止 PID $targetPid（$($check.name)）" }
             } catch {
                 return @{ ok = $false; implemented = $true; message = "终止失败：$($_.Exception.Message)" }
             }
         }
         "killPort" {
             $port = [int]$Body.port
-            $conns = @(Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue |
-                Where-Object { $_.OwningProcess -gt 4 })
+            $conns = @(Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue)
             if ($conns.Count -eq 0) { return @{ ok = $true; implemented = $true; message = "端口 $port 当前空闲" } }
-            $killed = @(); $failed = @()
+            $killed = @(); $refused = @(); $failed = @()
             foreach ($ownerPid in @($conns | Select-Object -ExpandProperty OwningProcess -Unique)) {
-                if ($ownerPid -eq $PID) { $failed += "$ownerPid(自身)"; continue }
+                $check = Test-LabProtectedProcess -TargetPid ([int]$ownerPid) -Config $Config
+                if ($check.protected) { $refused += "$ownerPid($($check.name)：$($check.reason))"; continue }
                 try { Stop-Process -Id $ownerPid -Force -ErrorAction Stop; $killed += $ownerPid }
                 catch { $failed += "$ownerPid($($_.Exception.Message))" }
             }
-            return @{ ok = ($failed.Count -eq 0); implemented = $true
-                      message = "端口 $port 已终止 PID: $($killed -join ', ')" + $(if ($failed.Count) { "；失败: $($failed -join ', ')" } else { "" }) }
+            $msg = "端口 $port 已终止 PID: $($killed -join ", ")"
+            if ($refused.Count) { $msg += "；受保护拒绝强杀: $($refused -join ", ")" }
+            if ($failed.Count) { $msg += "；失败: $($failed -join ", ")" }
+            return @{ ok = ($failed.Count -eq 0 -and $refused.Count -eq 0); implemented = $true; message = $msg }
+        }
+        "mirrorApply" { return Invoke-LabMirrorApply -Body $Body -Config $Config -RootDir $RootDir }
+        "profileExport" {
+            try { return Export-LabProfileCapsule -Body $Body }
+            catch { return @{ ok = $false; implemented = $true; message = "胶囊导出失败：$($_.Exception.Message)" } }
+        }
+        "profileImport" {
+            if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "导入胶囊会覆盖 VS Code 设置（自动备份），需要 confirm=true" } }
+            try { return Import-LabProfileCapsule -Body $Body }
+            catch { return @{ ok = $false; implemented = $true; message = "胶囊导入失败：$($_.Exception.Message)" } }
         }
         "rollback" {
             if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "回滚需要 confirm=true 二次确认" } }
@@ -640,7 +1096,7 @@ function Start-LabWebUI {
     }
     $script:LabWebState = @{ Port = $port; Token = $token; Url = "${prefix}?token=$token" }
     Write-Host ""
-    Write-Host "  LabBoost v5.0.0 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
+    Write-Host "  LabBoost v5.1.0 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
     Write-Host "  地址: $($script:LabWebState.Url)" -ForegroundColor Cyan
     Write-Host "  关闭此窗口或按 Ctrl+C 停止；命令行 TUI 请用 -Cli。" -ForegroundColor Gray
     try { Start-Process $script:LabWebState.Url } catch {
@@ -680,7 +1136,7 @@ function Start-LabWebUI {
                     }
                     "/api/processes" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
-                        Send-LabWebJson $context 200 (Get-LabWebProcesses)
+                        Send-LabWebJson $context 200 (Get-LabWebProcesses -Config $Config)
                     }
                     "/api/backups" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
@@ -725,6 +1181,25 @@ function Start-LabWebUI {
                         $bytes = Read-LabWebBody -Context $context -MaxBytes 500MB
                         $dest = Save-LabLanUpload -FileName $fileName -Bytes $bytes
                         Send-LabWebJson $context 200 @{ ok = $true; implemented = $true; message = "上传完成：$dest" }
+                    }
+                    "/api/mirrors/bench" {
+                        if ($method -ne "POST") { Send-LabWebJson $context 405 @{ ok = $false; message = "测速仅 POST" }; break }
+                        Send-LabWebJson $context 200 (Invoke-LabMirrorBench -Config $Config)
+                    }
+                    "/api/lan/text" {
+                        if ($method -eq "GET") {
+                            $arr = @()
+                            foreach ($item in @($script:LabLanTexts)) { $arr += @{ text = [string]$item.text; time = [string]$item.time } }
+                            Send-LabWebJson $context 200 @{ ok = $true; texts = $arr }
+                        } elseif ($method -eq "POST") {
+                            $bytes = Read-LabWebBody -Context $context -MaxBytes 65536
+                            $body = ([System.Text.Encoding]::UTF8.GetString($bytes)) | ConvertFrom-Json
+                            $textValue = ([string]$body.text).Trim()
+                            if (-not $textValue) { Send-LabWebJson $context 400 @{ ok = $false; message = "文字为空" }; break }
+                            [void]$script:LabLanTexts.Insert(0, @{ text = $textValue; time = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") })
+                            while ($script:LabLanTexts.Count -gt 20) { $script:LabLanTexts.RemoveAt($script:LabLanTexts.Count - 1) }
+                            Send-LabWebJson $context 200 @{ ok = $true; implemented = $true; message = "已发送，手机端刷新可见" }
+                        } else { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET/POST" } }
                     }
                     "/api/action" {
                         if ($method -ne "POST") { Send-LabWebJson $context 405 @{ ok = $false; message = "写操作仅 POST" }; break }
