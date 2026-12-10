@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost SystemRepair Module v4.1
+# LabBoost SystemRepair Module v4.3
 # 机房系统修复中心、校园网核心修复、驱动/运行库健康检查
 # 原则：先检测、再修复、后验证；高风险操作需确认；不盲目重置系统；不装第三方驱动包
 # ==============================================================================
@@ -437,7 +437,7 @@ function Repair-LabInputAudioDisplay {
 }
 
 function Repair-LabFileAssociationsAndBrowser {
-    param($Config)
+    param($Config, [switch]$ConfirmHighRisk)
     $associations = foreach ($ext in @(".zip", ".txt", ".pdf", ".docx")) {
         $key = "HKCU:\Software\Classes\$ext"
         $value = $null
@@ -461,7 +461,7 @@ function Repair-LabFileAssociationsAndBrowser {
         if ($policies.Count -eq 0) {
             [void](Add-LabItemResult -Category "机房系统修复" -Name "浏览器劫持" -Status "Success" -Reason "未发现已知浏览器主页/搜索策略劫持")
         } else {
-            $fixed = Repair-BrowserPolicyHijack -PolicyList $policies
+            $fixed = Repair-BrowserPolicyHijack -PolicyList $policies -ConfirmHighRisk:$ConfirmHighRisk
             $after = Get-BrowserPolicyHijacks
             if ($after.Count -eq 0) {
                 [void](Add-LabItemResult -Category "机房系统修复" -Name "浏览器劫持" -Status "Success" -Reason "已修复 $fixed 项并复查无残留")
@@ -476,24 +476,34 @@ function Repair-LabFileAssociationsAndBrowser {
 
 function Repair-LabDiskAndTemp {
     $free = Get-LabFreeSpaceGB -Path $env:SystemRoot
-    $tempDir = $env:TEMP
+    # H14: 只清当前用户 Temp 白名单根，不信任 $env:TEMP 任意指向；系统 Temp 不在此清理。
+    $tempDir = Join-Path $env:LOCALAPPDATA "Temp"
     $cutoff = (Get-Date).AddDays(-7)
     $freed = [int64]0
     $failed = 0
-    if ($tempDir -and (Test-Path $tempDir)) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $tempDir -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff })) {
-            try {
-                $length = $file.Length
-                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
-                $freed += $length
-            } catch {
-                $failed++
+    if ((Test-Path -LiteralPath $tempDir -PathType Container) -and -not (Test-LabReparsePoint -Path $tempDir)) {
+        $stack = [System.Collections.Generic.Stack[string]]::new()
+        $stack.Push($tempDir)
+        while ($stack.Count -gt 0) {
+            $dir = $stack.Pop()
+            foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                if ($child.PSIsContainer) { $stack.Push($child.FullName); continue }
+                if ($child.LastWriteTime -ge $cutoff) { continue }
+                try {
+                    if (-not (Test-LabPathUnderRoot -Path $child.FullName -Root $tempDir)) { $failed++; continue }
+                    $current = Get-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+                    if ($current.LastWriteTime -ge $cutoff -or ($current.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+                    $length = $current.Length
+                    Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+                    $freed += $length
+                } catch { $failed++ }
             }
         }
     }
     $freedMB = [math]::Round($freed / 1MB, 1)
     $status = if ($free -ge 0 -and $free -lt 5) { "Partial" } else { "Success" }
-    $reason = "系统盘剩余 $free GB；已清理 7 天前用户临时文件 $freedMB MB"
+    $reason = "系统盘剩余 $free GB；已清理 7 天前当前用户临时文件 $freedMB MB（系统 Temp 未清理）"
     if ($failed -gt 0) { $reason += "；$failed 个文件被占用或无权限，未强删" }
     [void](Add-LabItemResult -Category "机房系统修复" -Name "临时文件/磁盘空间" -Status $status -Reason $reason)
 }
@@ -720,7 +730,7 @@ function Invoke-LabSystemRepairCenter {
         @{ Name = "时间同步与 Windows Update"; Action = { Repair-LabTimeAndUpdate } },
         @{ Name = "桌面/任务栏/快捷方式"; Action = { Repair-LabShellAndDesktop -ConfirmHighRisk:$confirm } },
         @{ Name = "输入法/声音/显示"; Action = { Repair-LabInputAudioDisplay } },
-        @{ Name = "文件关联与浏览器劫持"; Action = { Repair-LabFileAssociationsAndBrowser -Config $Config } },
+        @{ Name = "文件关联与浏览器劫持"; Action = { Repair-LabFileAssociationsAndBrowser -Config $Config -ConfirmHighRisk:$confirm } },
         @{ Name = "PATH 环境变量"; Action = { [void](Repair-EnvironmentPathDoctor -Config $Config) } },
         @{ Name = "临时文件与磁盘空间"; Action = { Repair-LabDiskAndTemp } },
         @{ Name = "U 盘隐藏文件检测"; Action = { Repair-LabUsbHiddenFiles } },

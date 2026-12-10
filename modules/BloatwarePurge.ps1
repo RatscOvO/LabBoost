@@ -1,11 +1,13 @@
 ﻿# ==============================================================================
-# LabBoost BloatwarePurge Module v4.1 - 流氓清理与残留复查
+# LabBoost BloatwarePurge Module v4.3 - 流氓清理与残留复查
 # 十维猎杀 + 野生巢穴扫荡 + NtSuspendProcess双进程冻结斩首 + COM右键深度清除
 # 全方位浏览器反劫持(快捷方式+组策略) + 保留软件温和去弹窗 + IFEO内核免疫护盾
 # ==============================================================================
 
-$script:BrowserHijackUrlPattern = '(?i)(https?://|2345\.|hao123\.|duba\.|so\.com|360\.cn|dh\.|nav\.|uz\.|tt98\.|114la\.)'
-$script:BrowserHijackDomainPattern = '(?i)(2345\.|hao123\.|duba\.|so\.com|360\.cn|dh\.|nav\.|uz\.|tt98\.|114la\.)'
+# H5: 只匹配已知流氓导航域名本身，不再用 nav./dh./uz. 等通用子串，
+# 避免把学校 nav.xxx.edu.cn 等正常主页策略误判为劫持。
+$script:BrowserHijackDomainPattern = '(?i)(^|[^A-Za-z0-9.-])(www\.)?(2345\.(com|cn)|hao123\.com|duba\.com|so\.com|360\.cn|tt98\.com|114la\.com|2345\.net)([^A-Za-z0-9.-]|$)'
+$script:BrowserHijackUrlPattern = '(?i)(https?://[^\s"'']*(2345\.(com|cn)|hao123\.com|duba\.com|so\.com|360\.cn|tt98\.com|114la\.com)|--homepage[=\s]|--new-tab-page[=\s])'
 
 function Initialize-LabProcNative {
     if (-not ("LabProcNative" -as [type])) {
@@ -24,11 +26,11 @@ public class LabProcNative {
 
 function Get-DirectorySizeBytes {
     param([string]$Path)
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path $Path -PathType Container)) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Container)) {
         return [int64]0
     }
     try {
-        $sum = (Get-ChildItem -Path $Path -File -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        $sum = (Get-ChildItem -LiteralPath $Path -File -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
         if ($null -eq $sum) { return [int64]0 }
         return [int64]$sum
     } catch {
@@ -83,15 +85,50 @@ function Get-SoftwareRiskAssessment {
     param(
         [string]$Name,
         [string]$Publisher = "",
-        $Rules
+        $Rules,
+        [string]$InstallLocation = ""
     )
     if ([string]::IsNullOrWhiteSpace($Name) -or -not $Rules) {
         return [PSCustomObject]@{ Level = "SAFE"; Reason = "" }
     }
-    if (-not [string]::IsNullOrWhiteSpace($Publisher) -and $Publisher -match '(?i)^Microsoft(\s+Corporation)?$') {
-        return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "微软官方组件保护" }
+    $pub = if ($Publisher) { $Publisher.Trim() } else { "" }
+    $loc = if ($InstallLocation) { $InstallLocation.Trim() } else { "" }
+    $jointText = "$Name $pub $loc"
+
+    # 1) 强保护：教学/认证/VM/Office 等，即使名称含类别词或厂商命中流氓名单也不自动删。
+    if ($Rules.strongProtectedPatterns) {
+        foreach ($pat in $Rules.strongProtectedPatterns) {
+            if ($jointText -match $pat) {
+                return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "教学/认证/虚拟机强保护名单" }
+            }
+        }
     }
-    # 已知流氓名称/厂商优先于宽泛白名单，避免“Microsoft壁纸”“Git压缩”等换皮名称借白名单隐藏。
+    $publisherIsRogue = $false
+    if ($pub -and $Rules.roguePublisherPatterns) {
+        foreach ($rpub in $Rules.roguePublisherPatterns) {
+            if ($pub -match $rpub) { $publisherIsRogue = $true; break }
+        }
+    }
+    # 2) 白名单优先于类别：名称命中白名单且发布者不是已知流氓厂商时受保护。
+    #    但 Intel/Microsoft/Adobe 等宽泛前缀必须有发布者或安装路径佐证，
+    #    防止“Microsoft壁纸”之类换皮借白名单隐藏；Publisher 单独伪造 Microsoft 也不再无条件保护。
+    $nameProtected = Test-IsProtectedSoftwareName -Text $Name -Rules $Rules
+    if ($nameProtected -and -not $publisherIsRogue) {
+        $genericVendor = $null
+        if ($Name -match '^(?i)Microsoft\b') { $genericVendor = 'Microsoft' }
+        elseif ($Name -match '^(?i)Windows\b') { $genericVendor = 'Microsoft|Windows' }
+        elseif ($Name -match '^(?i)Intel\b') { $genericVendor = 'Intel' }
+        elseif ($Name -match '^(?i)(AMD|NVIDIA|Realtek)\b') { $genericVendor = $Matches[1] }
+        elseif ($Name -match '^(?i)Adobe\b') { $genericVendor = 'Adobe' }
+        if (-not $genericVendor -or $pub -match $genericVendor -or $loc -match $genericVendor) {
+            return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "教学/系统/开发软件白名单保护（名称+发布者+路径联合判定）" }
+        }
+    }
+    if ($pub -match '(?i)^Microsoft(\s+Corporation)?$' -and
+        ($loc -match '(?i)\\(Microsoft|Windows)(\\|$)' -or $Name -match '(?i)^(Microsoft|Windows)\b')) {
+        return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "微软官方组件保护（发布者+名称/路径联合判定）" }
+    }
+    # 3) 已知流氓类别全名/特征。
     if ($Rules.categories) {
         foreach ($cat in $Rules.categories) {
             foreach ($pat in $cat.patterns) {
@@ -101,15 +138,13 @@ function Get-SoftwareRiskAssessment {
             }
         }
     }
-    if (-not [string]::IsNullOrWhiteSpace($Publisher) -and $Rules.roguePublisherPatterns) {
-        foreach ($rpub in $Rules.roguePublisherPatterns) {
-            if ($Publisher -match $rpub) {
-                return [PSCustomObject]@{ Level = "HIGH"; Reason = "已知流氓厂商 ($Publisher)" }
-            }
-        }
+    # 4) 已知流氓厂商（强保护已在第 1 步排除）。
+    if ($publisherIsRogue) {
+        return [PSCustomObject]@{ Level = "HIGH"; Reason = "已知流氓厂商 ($pub)" }
     }
-    if (Test-IsProtectedSoftwareName -Text $Name -Rules $Rules) {
-        return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "教学/系统/开发软件白名单保护" }
+    # 5) 路径/发布者命中白名单也保护（名称未命中时）。
+    if (-not $publisherIsRogue -and (Test-IsProtectedSoftwareName -Text "$pub $loc" -Rules $Rules)) {
+        return [PSCustomObject]@{ Level = "PROTECTED"; Reason = "发布者/安装路径命中白名单" }
     }
     if ($Rules.heuristicNamePatterns) {
         foreach ($hpat in $Rules.heuristicNamePatterns) {
@@ -124,9 +159,11 @@ function Get-SoftwareRiskAssessment {
 function Match-BloatwareCategory {
     param(
         [string]$Text,
-        $Rules
+        $Rules,
+        [string]$Publisher = "",
+        [string]$InstallLocation = ""
     )
-    $res = Get-SoftwareRiskAssessment -Name $Text -Rules $Rules
+    $res = Get-SoftwareRiskAssessment -Name $Text -Publisher $Publisher -Rules $Rules -InstallLocation $InstallLocation
     if ($res.Level -in @("HIGH", "MEDIUM")) { return $res.Reason }
     return $null
 }
@@ -389,7 +426,7 @@ function Get-BloatwareAuditReport {
             if ($seenNames.ContainsKey($nameTrim.ToLowerInvariant())) { continue }
 
             $pub = [string]$it.Publisher
-            $assess = Get-SoftwareRiskAssessment -Name $nameTrim -Publisher $pub -Rules $rules
+            $assess = Get-SoftwareRiskAssessment -Name $nameTrim -Publisher $pub -Rules $rules -InstallLocation ([string]$it.InstallLocation)
             if ($assess.Level -eq "PROTECTED") { continue }
 
             $seenNames[$nameTrim.ToLowerInvariant()] = $true
@@ -511,6 +548,7 @@ function Get-BloatwareAuditReport {
     foreach ($sd in $startupDirs) {
         if ($sd -and (Test-Path $sd)) {
             Get-ChildItem -Path $sd -File -ErrorAction SilentlyContinue | ForEach-Object {
+                if (Test-IsProtectedSoftwareName -Text $_.BaseName -Rules $rules) { return }
                 $cat = Match-BloatwareCategory -Text $_.BaseName -Rules $rules
                 if ($cat) {
                     $foundStartups.Add([PSCustomObject]@{
@@ -567,6 +605,7 @@ function Get-BloatwareAuditReport {
     # 6.1 桌面广告图标扫描
     foreach ($dd in $desktopDirs) {
         Get-ChildItem -Path $dd -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".lnk", ".url") } | ForEach-Object {
+            if (Test-IsProtectedSoftwareName -Text $_.BaseName -Rules $rules) { return }
             $cat = Match-BloatwareCategory -Text $_.BaseName -Rules $rules
             if ($cat) {
                 $foundShortcuts.Add([PSCustomObject]@{
@@ -617,7 +656,7 @@ function Get-BloatwareAuditReport {
             $pPath = ""
             try { $pPath = [string]$p.Path } catch {}
             $checkText = "$pName $pPath"
-            if (Test-IsProtectedSoftwareName -Text $pName -Rules $rules) { continue }
+            if (Test-IsProtectedSoftwareName -Text $checkText -Rules $rules) { continue }
             $matched = $false
             foreach ($pp in $rules.processPatterns) {
                 if ($checkText -match $pp) { $matched = $true; break }
@@ -688,7 +727,7 @@ function Stop-ProcessesInDirectory {
             if ($proc.Id -eq $PID -or $proc.Id -le 4) { continue }
             $pPath = ""
             try { $pPath = $proc.Path } catch {}
-            if ($pPath -and $pPath.ToLowerInvariant().StartsWith($normDir)) {
+            if ($pPath -and $pPath.ToLowerInvariant().StartsWith($normDir + '\')) {
                 $targets.Add($proc)
             }
         }
@@ -726,44 +765,129 @@ function Stop-ProcessesInDirectory {
     }
 }
 
+function Get-LabSharedInstallLocationOwners {
+    param([string]$TargetDir, [string]$OwnerName = "")
+    $owners = [System.Collections.Generic.List[string]]::new()
+    try {
+        $normTarget = ([System.IO.Path]::GetFullPath($TargetDir)).TrimEnd('\').ToLowerInvariant()
+    } catch { return @($owners) }
+    $roots = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    foreach ($rootPath in $roots) {
+        foreach ($it in @(Get-ItemProperty -Path $rootPath -ErrorAction SilentlyContinue)) {
+            $name = [string]$it.DisplayName
+            $loc = [string]$it.InstallLocation
+            if ([string]::IsNullOrWhiteSpace($name) -or [string]::IsNullOrWhiteSpace($loc)) { continue }
+            if ($OwnerName -and $name.Trim() -ieq $OwnerName.Trim()) { continue }
+            try { $normLoc = ([System.IO.Path]::GetFullPath($loc.Trim().Trim('"'))).TrimEnd('\').ToLowerInvariant() } catch { continue }
+            if ($normLoc -eq $normTarget -or $normLoc.StartsWith($normTarget + '\') -or $normTarget.StartsWith($normLoc + '\')) {
+                if ($owners -notcontains $name.Trim()) { $owners.Add($name.Trim()) }
+            }
+        }
+    }
+    return @($owners)
+}
+
+function Test-LabSafeDeleteDirectory {
+    param([string]$TargetDir, [string]$OwnerName = "")
+    $result = [PSCustomObject]@{ Allowed = $false; Reason = ""; NormalizedPath = "" }
+    if ([string]::IsNullOrWhiteSpace($TargetDir)) { $result.Reason = "删除目标为空"; return $result }
+    $raw = $TargetDir.Trim().Trim('"')
+    if ($raw -match '[\*\?\[\]]') { $result.Reason = "删除目标含通配符字符，拒绝展开删除：$raw"; return $result }
+    if ($raw -match '%[^%]+%' -or $raw -match '\$env:') { $result.Reason = "删除目标含未展开环境变量，拒绝：$raw"; return $result }
+    if ($raw -notmatch '^[A-Za-z]:\\') { $result.Reason = "删除目标不是本地绝对路径，拒绝：$raw"; return $result }
+    try { $full = ([System.IO.Path]::GetFullPath($raw)).TrimEnd('\') } catch {
+        $result.Reason = "删除目标路径无法规范化：$($_.Exception.Message)"; return $result
+    }
+    $result.NormalizedPath = $full
+    $allowedRoots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:APPDATA, $env:LOCALAPPDATA) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    $matchedRoot = $null
+    foreach ($allowed in $allowedRoots) {
+        $rootFull = ([System.IO.Path]::GetFullPath($allowed)).TrimEnd('\')
+        if ($full.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $matchedRoot = $rootFull; break }
+    }
+    if (-not $matchedRoot) {
+        $result.Reason = "删除目标不在允许根（Program Files/ProgramData/AppData）之下，拒绝整目录删除：$full"
+        return $result
+    }
+    $relative = $full.Substring($matchedRoot.Length).TrimStart('\')
+    $segments = @($relative -split '\\' | Where-Object { $_ })
+    if ($segments.Count -lt 1) { $result.Reason = "删除目标过浅，拒绝：$full"; return $result }
+    # 已知共享厂商根目录整棵删除会误伤同厂商其他软件（如 Kingsoft 下的 WPS）。
+    $sharedVendorRoots = @("Kingsoft","Microsoft","Google","Tencent","Adobe","JetBrains","VMware","Common Files","WindowsApps")
+    if ($segments.Count -eq 1 -and $sharedVendorRoots -contains $segments[0]) {
+        $result.Reason = "删除目标是共享厂商目录 $full，只允许删软件自身子目录，已拒绝整棵删除"
+        return $result
+    }
+    if (Test-Path -LiteralPath $full) {
+        if (Test-LabReparsePoint -Path $full) {
+            $result.Reason = "删除目标本身是重解析点/链接，拒绝穿透删除：$full"; return $result
+        }
+    }
+    $sharers = @(Get-LabSharedInstallLocationOwners -TargetDir $full -OwnerName $OwnerName)
+    if ($sharers.Count -gt 0) {
+        $result.Reason = "目录 $full 还被其他已安装软件共用（$($sharers -join '、')），拒绝整目录删除"
+        return $result
+    }
+    $result.Allowed = $true
+    $result.Reason = "允许根 $matchedRoot 下的软件自身目录"
+    return $result
+}
+
 function Remove-DirectoryForceWithTrash {
     param(
         [string]$TargetDir,
-        [ref]$UsedTrashRef
+        [ref]$UsedTrashRef,
+        [string]$OwnerName = ""
     )
-    if ([string]::IsNullOrWhiteSpace($TargetDir) -or -not (Test-Path $TargetDir)) { return [int64]0 }
-
+    if ([string]::IsNullOrWhiteSpace($TargetDir) -or -not (Test-Path -LiteralPath $TargetDir)) { return [int64]0 }
+    $check = Test-LabSafeDeleteDirectory -TargetDir $TargetDir -OwnerName $OwnerName
+    if (-not $check.Allowed) {
+        Write-LabLog "拒绝删除目录：$($check.Reason)" "WARN"
+        return [int64]0
+    }
+    $target = $check.NormalizedPath
     try {
-        $normLoc = ([System.IO.Path]::GetFullPath($TargetDir)).TrimEnd('\').ToLowerInvariant()
-        $unsafeDirs = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:SystemRoot, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData, "c:", "d:", "e:") |
-            Where-Object { $_ } | ForEach-Object { ([System.IO.Path]::GetFullPath($_)).TrimEnd('\').ToLowerInvariant() }
-        if (($unsafeDirs -contains $normLoc) -or ($normLoc.Split('\').Count -lt 3)) {
-            return [int64]0
+        # 先只摘除内部重解析点链接本身，绝不穿透到链接目标。
+        foreach ($link in @(Get-ChildItem -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })) {
+            try {
+                if ($link.PSIsContainer) { [System.IO.Directory]::Delete($link.FullName, $false) }
+                else { [System.IO.File]::Delete($link.FullName) }
+                Write-LabLog "已摘除目录内重解析点链接（未穿透目标）：$($link.FullName)" "WARN"
+            } catch {
+                Write-LabLog "目录内重解析点无法安全摘除，拒绝递归删除：$($link.FullName)" "WARN"
+                return [int64]0
+            }
         }
+        $bytesBefore = Get-DirectorySizeBytes -Path $target
+        Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
 
-        $bytesBefore = Get-DirectorySizeBytes -Path $TargetDir
-        Remove-Item -Path $TargetDir -Recurse -Force -ErrorAction SilentlyContinue
-
-        # 若有被 explorer.exe 锁住的 .dll/.exe 导致残留，尝试重命名为 .labboost_del 并移入 TEMP 垃圾桶
-        if (Test-Path $TargetDir) {
+        if (Test-Path -LiteralPath $target) {
             $trashDir = Join-Path $env:TEMP "labboost_trash"
-            if (-not (Test-Path $trashDir)) { New-Item -ItemType Directory -Path $trashDir -Force | Out-Null }
-            $lockedFiles = Get-ChildItem -Path $TargetDir -File -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $trashDir)) { New-Item -ItemType Directory -Path $trashDir -Force | Out-Null }
+            $lockedFiles = Get-ChildItem -LiteralPath $target -File -Recurse -Force -ErrorAction SilentlyContinue
             foreach ($lf in $lockedFiles) {
+                if ($lf.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
                 try {
-                    Remove-Item -Path $lf.FullName -Force -ErrorAction Stop
+                    Remove-Item -LiteralPath $lf.FullName -Force -ErrorAction Stop
                 } catch {
                     try {
                         $trashName = ($lf.Name + "_" + [guid]::NewGuid().ToString("N").Substring(0, 6) + ".labboost_del")
-                        Move-Item -Path $lf.FullName -Destination (Join-Path $trashDir $trashName) -Force -ErrorAction Stop
+                        Move-Item -LiteralPath $lf.FullName -Destination (Join-Path $trashDir $trashName) -Force -ErrorAction Stop
                         if ($UsedTrashRef) { $UsedTrashRef.Value = $true }
                     } catch {}
                 }
             }
-            Remove-Item -Path $TargetDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
         }
 
-        $bytesAfter = if (Test-Path $TargetDir) { Get-DirectorySizeBytes -Path $TargetDir } else { [int64]0 }
+        $bytesAfter = if (Test-Path -LiteralPath $target) { Get-DirectorySizeBytes -Path $target } else { [int64]0 }
         $freed = $bytesBefore - $bytesAfter
         if ($freed -lt 0) { $freed = [int64]0 }
         return $freed
@@ -781,6 +905,12 @@ function Invoke-UninstallEntrySmart {
         return [PSCustomObject]@{ Success = $false; Reason = "没有登记卸载命令" }
     }
     Write-LabLog "正在卸载 [$($App.Name)] ..." "INFO"
+    if ($cmdLine -match '(?i)(^|[\\"\s])(rundll32|cmd|powershell|pwsh|mshta|wscript|cscript|regsvr32)(\.exe)?([\s"]|$)' -and $cmdLine -notmatch '(?i)msiexec') {
+        return [PSCustomObject]@{ Success = $false; Reason = "拒绝执行解释器型卸载串（注册表卸载串不可信，需人工核查）" }
+    }
+    if ($cmdLine -match '(?i)msiexec' -and $cmdLine -notmatch '(\{[0-9A-Fa-f\-]{36}\})') {
+        return [PSCustomObject]@{ Success = $false; Reason = "msiexec 卸载串缺少产品 GUID，拒绝执行任意参数" }
+    }
     try {
         if ($cmdLine -match '(?i)msiexec(?:\.exe)?' -and $cmdLine -match '(\{[0-9A-Fa-f\-]{36}\})') {
             $guid = $Matches[1]
@@ -809,14 +939,39 @@ function Invoke-UninstallEntrySmart {
             if (-not $exePath -and $cmdLine -match '^(\S+\.exe)\s*(.*)$') { $exePath = $Matches[1]; $extraArgs = $Matches[2] }
             if (-not $exePath) { $exePath = $cmdLine }
         }
-        if (-not (Test-Path $exePath -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
             return [PSCustomObject]@{ Success = $false; Reason = "原卸载程序缺失：$exePath" }
+        }
+        # C2: 注册表卸载串不是可信命令。拒绝解释器型卸载器与 shell 注入形态，
+        # 并要求卸载器位于该软件 InstallLocation 内或带有效签名。
+        $exeLeafLower = (Split-Path $exePath -Leaf).ToLowerInvariant()
+        $interpreterLeaves = @("rundll32.exe","cmd.exe","powershell.exe","pwsh.exe","mshta.exe","wscript.exe","cscript.exe","regsvr32.exe","conhost.exe","explorer.exe","msiexec.exe","reg.exe","schtasks.exe","sc.exe")
+        if ($interpreterLeaves -contains $exeLeafLower) {
+            return [PSCustomObject]@{ Success = $false; Reason = "拒绝执行解释器/系统工具型卸载串：$exeLeafLower（注册表卸载串不可信，需人工核查）" }
+        }
+        if ($exeLeafLower -notlike "*.exe") {
+            return [PSCustomObject]@{ Success = $false; Reason = "卸载器不是 .exe，拒绝执行：$exePath" }
+        }
+        if ($extraArgs -match '(?i)(powershell|pwsh|cmd\.exe|mshta|rundll32|wscript|cscript|https?://|-enc(odedcommand)?\b|/c\s|&&|\|\||[;<>^`])') {
+            return [PSCustomObject]@{ Success = $false; Reason = "卸载参数含解释器/URL/shell 操作符形态，拒绝执行：$extraArgs" }
+        }
+        $inInstallLocation = $false
+        if (-not [string]::IsNullOrWhiteSpace([string]$App.InstallLocation)) {
+            $inInstallLocation = Test-LabPathUnderRoot -Path $exePath -Root ([string]$App.InstallLocation)
+        }
+        $uninstallerSigned = $false
+        try {
+            $sig = Get-AuthenticodeSignature -LiteralPath $exePath -ErrorAction Stop
+            $uninstallerSigned = ([string]$sig.Status -eq "Valid")
+        } catch {}
+        if (-not $inInstallLocation -and -not $uninstallerSigned) {
+            return [PSCustomObject]@{ Success = $false; Reason = "卸载器不在该软件 InstallLocation 内且无有效签名，拒绝以管理员身份执行：$exePath" }
         }
         if ([string]::IsNullOrWhiteSpace($App.QuietUninstallString)) {
             $exeLeaf = (Split-Path $exePath -Leaf).ToLowerInvariant()
             if ($exeLeaf -like "unins00*.exe") {
                 if ($extraArgs -notmatch 'VERYSILENT|SILENT') { $extraArgs = "$extraArgs /VERYSILENT /NORESTART /SUPPRESSMSGBOXES".Trim() }
-            } elseif ($exeLeaf -notin @("rundll32.exe", "cmd.exe") -and $extraArgs -notmatch '/S(\s|$)|/silent|-silent|/qn') {
+            } elseif ($extraArgs -notmatch '/S(\s|$)|/silent|-silent|/qn') {
                 $extraArgs = "$extraArgs /S".Trim()
             }
         }
@@ -844,15 +999,23 @@ function Remove-SingleBloatwareAppDeep {
         $installDir = $Matches[1]
     }
     $bytesBefore = [int64]0
-    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path $installDir -PathType Container)) {
+    $deleteCheck = $null
+    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path -LiteralPath $installDir -PathType Container)) {
+        $deleteCheck = Test-LabSafeDeleteDirectory -TargetDir $installDir -OwnerName ([string]$App.Name)
         $bytesBefore = Get-DirectorySizeBytes -Path $installDir
-        [void](Stop-ProcessesInDirectory -InstallDir $installDir)
+        if ($deleteCheck.Allowed) {
+            [void](Stop-ProcessesInDirectory -InstallDir $installDir)
+        } else {
+            Write-LabLog "安装目录不满足安全删除条件，将只运行卸载器不整目录删除：$($deleteCheck.Reason)" "WARN"
+        }
     }
     $uninstall = Invoke-UninstallEntrySmart -App $App -TimeoutSec $TimeoutSec
     $usedTrash = $false
-    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path $installDir)) {
-        [void](Stop-ProcessesInDirectory -InstallDir $installDir)
-        [void](Remove-DirectoryForceWithTrash -TargetDir $installDir -UsedTrashRef ([ref]$usedTrash))
+    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path -LiteralPath $installDir)) {
+        if ($deleteCheck -and $deleteCheck.Allowed) {
+            [void](Stop-ProcessesInDirectory -InstallDir $installDir)
+            [void](Remove-DirectoryForceWithTrash -TargetDir $installDir -UsedTrashRef ([ref]$usedTrash) -OwnerName ([string]$App.Name))
+        }
         if ($usedTrash -and $NeedsExplorerRestartRef) { $NeedsExplorerRestartRef.Value = $true }
     }
     $bytesAfter = if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path $installDir -PathType Container)) { Get-DirectorySizeBytes -Path $installDir } else { [int64]0 }
@@ -865,7 +1028,7 @@ function Remove-SingleBloatwareAppDeep {
     }
     $residuals = [System.Collections.Generic.List[string]]::new()
     if ($App.RegPath -and (Test-Path $App.RegPath)) { $residuals.Add("卸载注册表项仍存在") }
-    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path $installDir)) { $residuals.Add("安装目录仍存在：$installDir") }
+    if (-not [string]::IsNullOrWhiteSpace($installDir) -and (Test-Path -LiteralPath $installDir)) { $residuals.Add("安装目录仍存在：$installDir" + $(if ($deleteCheck -and -not $deleteCheck.Allowed) { "（安全校验拒绝整目录删除：$($deleteCheck.Reason)）" } else { "" })) }
     if ($residuals.Count -eq 0) {
         Write-LabLog "已验证卸载干净: $($App.Name)（$($uninstall.Reason)）" "OK"
         return [PSCustomObject]@{ Success = $true; Status = "Success"; Reason = $uninstall.Reason; Residuals = @() }
@@ -904,7 +1067,7 @@ function Repair-HijackedBrowserShortcuts {
 }
 
 function Repair-BrowserPolicyHijack {
-    param($PolicyList = $null)
+    param($PolicyList = $null, [switch]$ConfirmHighRisk)
     if ($null -eq $PolicyList) {
         $PolicyList = Get-BrowserPolicyHijacks
     }
@@ -912,6 +1075,10 @@ function Repair-BrowserPolicyHijack {
 
     $fixed = 0
     foreach ($item in $PolicyList) {
+        if ($item.RegPath -like "HKLM:*" -and -not $ConfirmHighRisk) {
+            Write-LabLog "HKLM 浏览器策略项需单独确认（-ConfirmHighRisk），已跳过：$($item.RegPath)\$($item.Name) = $($item.Value)" "WARN"
+            continue
+        }
         try {
             if ($item.Kind -eq "IEStartPage") {
                 Set-ItemProperty -Path $item.RegPath -Name "Start Page" -Value "about:blank" -Force -ErrorAction Stop
@@ -1013,6 +1180,7 @@ function Clear-BloatwareContextMenuEntries {
         Get-ChildItem -LiteralPath $sr -ErrorAction SilentlyContinue | ForEach-Object {
             $subName = $_.PSChildName
             $disp = (Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).'(default)'
+            if (Test-IsProtectedSoftwareName -Text "$subName $disp" -Rules $rules) { return }
             if (Match-BloatwareCategory -Text "$subName $disp" -Rules $rules) {
                 try {
                     Remove-Item -LiteralPath $_.PSPath -Recurse -Force -ErrorAction Stop
@@ -1267,7 +1435,7 @@ function Get-BloatwareResidualItems {
 }
 
 function Invoke-BloatwareCleanPass {
-    param($Config, $Report, $AppsToRemove, [bool]$RunEnvironmentClean, [bool]$RunSoftDebloat, [bool]$RunIfeo, [ref]$NeedsExplorerRestartRef)
+    param($Config, $Report, $AppsToRemove, [bool]$RunEnvironmentClean, [bool]$RunSoftDebloat, [bool]$RunIfeo, [ref]$NeedsExplorerRestartRef, [bool]$ConfirmHighRisk = $false)
     $verified = 0
     $timeoutSec = 90
     if ($Config.settings.bloatwareUninstallTimeoutSec) { $timeoutSec = [int]$Config.settings.bloatwareUninstallTimeoutSec }
@@ -1336,7 +1504,7 @@ function Invoke-BloatwareCleanPass {
                 if (Test-Path $folder.FullPath) {
                     [void](Stop-ProcessesInDirectory -InstallDir $folder.FullPath)
                     $usedTrash = $false
-                    $freed = Remove-DirectoryForceWithTrash -TargetDir $folder.FullPath -UsedTrashRef ([ref]$usedTrash)
+                    $freed = Remove-DirectoryForceWithTrash -TargetDir $folder.FullPath -UsedTrashRef ([ref]$usedTrash) -OwnerName ([string]$folder.Name)
                     if ($usedTrash) { $NeedsExplorerRestartRef.Value = $true }
                     if ($freed -gt 0) { $script:LabStats.DiskFreedMB += [math]::Round($freed / 1MB, 2) }
                 }
@@ -1354,7 +1522,7 @@ function Invoke-BloatwareCleanPass {
             } catch { [void](Add-LabItemResult -Category "流氓清理" -Name "快捷方式 $($shortcut.Name)" -Status "Residual" -Reason $_.Exception.Message) }
         }
         $verified += Repair-HijackedBrowserShortcuts -HijackedList $Report.HijackedBrowsers
-        $verified += Repair-BrowserPolicyHijack -PolicyList $Report.BrowserPolicies
+        $verified += Repair-BrowserPolicyHijack -PolicyList $Report.BrowserPolicies -ConfirmHighRisk:$ConfirmHighRisk
         $comCleaned = $false
         $verified += Clear-BloatwareContextMenuEntries -Config $Config -ComCleanedRef ([ref]$comCleaned)
         if ($comCleaned) { $NeedsExplorerRestartRef.Value = $true }
@@ -1370,7 +1538,9 @@ function Invoke-BloatwarePurge {
         [switch]$AutoConfirm,
         [switch]$ScanOnly,
         [switch]$IncludeMedium,
-        [switch]$DryRun
+        [switch]$DryRun,
+        [switch]$ConfirmHighRisk,
+        [switch]$EnvironmentClean
     )
     Write-LabLog "流氓软件清理：先扫描、按风险分级、多轮清理后复查残留" "STEP"
     $report = Get-BloatwareAuditReport -Config $Config
@@ -1397,11 +1567,22 @@ function Invoke-BloatwarePurge {
     }
 
     $selectedNames = [System.Collections.Generic.List[string]]::new()
-    $runEnvironmentClean = $true
-    $runSoftDebloat = $true
+    # H4: 环境清理/温和去弹窗不再无条件执行。自动模式仅当确有选中目标（或显式
+    # -EnvironmentClean）时才跑关联残留清理；无 HIGH 命中整段跳过。
+    # 交互编号点名只删点名软件，不连带环境清理；A/M/ALL 是明确选择才包含。
+    $runEnvironmentClean = [bool]$EnvironmentClean
+    $runSoftDebloat = $false
+    $confirmHighRiskEffective = [bool]$ConfirmHighRisk
     $runIfeo = [bool]$Config.settings.enableIfeoShieldInPipeline
+    if ($script:LabSafeMode) { $runEnvironmentClean = $false; $runIfeo = $false }
     if ($AutoConfirm) {
         foreach ($app in @($report.Apps | Where-Object { $_.Level -eq "HIGH" -or ($allowMedium -and $_.Level -eq "MEDIUM") })) { $selectedNames.Add($app.Name) }
+        if ($selectedNames.Count -gt 0 -or $EnvironmentClean) {
+            if (-not $script:LabSafeMode) { $runEnvironmentClean = $true; $runSoftDebloat = $true }
+        } else {
+            Write-LabLog "无 HIGH 命中且未显式 -EnvironmentClean：跳过环境残留清理与温和去弹窗" "INFO"
+            [void](Add-LabItemResult -Category "流氓清理" -Name "环境残留清理" -Status "Skipped" -Reason "无选中清理目标，环境清理与选择绑定，未无条件执行")
+        }
         foreach ($app in @($report.Apps | Where-Object { $_.Level -eq "MEDIUM" -and -not $allowMedium })) {
             [void](Add-LabItemResult -Category "流氓清理" -Name $app.Name -Status "Skipped" -Reason "MEDIUM 疑似项，安全模式默认不自动删除；确认后用 -IncludeMedium 或交互清理")
         }
@@ -1427,24 +1608,28 @@ function Invoke-BloatwarePurge {
                 return [PSCustomObject]@{ Status = "Success"; Reason = "已解除 LabBoost IFEO 护盾" }
             } elseif ($ansUp -eq "A") {
                 foreach ($app in @($report.Apps | Where-Object { $_.Level -eq "HIGH" })) { $selectedNames.Add($app.Name) }
+                $runEnvironmentClean = -not $script:LabSafeMode; $runSoftDebloat = $true; $confirmHighRiskEffective = $true
                 break
             } elseif ($ansUp -eq "M") {
                 $confirm = Read-Host "  确认同时清理 MEDIUM 疑似项？输入 Y 确认"
                 if ($confirm -notmatch '^[Yy]') { continue }
                 $allowMedium = $true
                 foreach ($app in @($report.Apps)) { $selectedNames.Add($app.Name) }
+                $runEnvironmentClean = -not $script:LabSafeMode; $runSoftDebloat = $true; $confirmHighRiskEffective = $true
                 break
             } elseif ($ansUp -eq "ALL") {
                 $confirm = Read-Host "  确认卸载清单全部 $($allIndexedApps.Count) 个第三方软件？输入 YES 确认"
                 if ($confirm -ne "YES") { continue }
                 $allowMedium = $true
                 foreach ($app in $allIndexedApps) { $selectedNames.Add($app.Name) }
+                $runEnvironmentClean = -not $script:LabSafeMode; $runSoftDebloat = $true; $confirmHighRiskEffective = $true
                 break
             } else {
                 $indices = Parse-SelectionIndices -InputText $ans.Trim() -MaxIndex $allIndexedApps.Count
                 if ($indices.Count -eq 0) { Write-LabLog "未识别指令或编号" "WARN"; continue }
                 $allowMedium = $true
                 foreach ($idx in $indices) { $selectedNames.Add($allIndexedApps[$idx - 1].Name) }
+                Write-LabLog "编号点名模式：只清理点名软件，不连带环境残留清理/去弹窗" "INFO"
                 break
             }
         }
@@ -1459,9 +1644,15 @@ function Invoke-BloatwarePurge {
     for ($round = 1; $round -le $rounds; $round++) {
         $appsToRemove = @(@($currentReport.Apps) + @($currentReport.OtherApps) | Where-Object { $_.Name -in $selectedNames })
         Write-LabLog "流氓清理第 $round / $rounds 轮：目标软件 $($appsToRemove.Count) 个" "STEP"
-        $totalVerified += Invoke-BloatwareCleanPass -Config $Config -Report $currentReport -AppsToRemove $appsToRemove -RunEnvironmentClean $runEnvironmentClean -RunSoftDebloat ($runSoftDebloat -and $round -eq 1) -RunIfeo ($runIfeo -and $round -eq 1) -NeedsExplorerRestartRef ([ref]$needsExplorerRestart)
+        $totalVerified += Invoke-BloatwareCleanPass -Config $Config -Report $currentReport -AppsToRemove $appsToRemove -RunEnvironmentClean $runEnvironmentClean -RunSoftDebloat ($runSoftDebloat -and $round -eq 1) -RunIfeo ($runIfeo -and $round -eq 1) -NeedsExplorerRestartRef ([ref]$needsExplorerRestart) -ConfirmHighRisk $confirmHighRiskEffective
         $currentReport = Get-BloatwareAuditReport -Config $Config
         $residuals = Get-BloatwareResidualItems -Report $currentReport -IncludeMedium $allowMedium -SelectedNames $selectedNames.ToArray()
+        if (-not $runEnvironmentClean) {
+            $envTypes = @("服务","计划任务","自启动","进程","野生目录","快捷方式","浏览器劫持","浏览器策略","COM右键")
+            $keptResiduals = [System.Collections.Generic.List[PSCustomObject]]::new()
+            foreach ($residual in $residuals) { if ($residual.Type -notin $envTypes) { $keptResiduals.Add($residual) } }
+            $residuals = $keptResiduals
+        }
         # 未选中的 MEDIUM 在自动模式下属于跳过，不计为清理失败残留。
         if ($AutoConfirm -and -not $allowMedium) {
             $filteredResiduals = [System.Collections.Generic.List[PSCustomObject]]::new()

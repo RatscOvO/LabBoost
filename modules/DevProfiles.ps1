@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost DevProfiles Module v4.1
+# LabBoost DevProfiles Module v4.3
 # 分专业实训开发环境选装中心 (Python uv / Node22 / C++ w64devkit / Java21+Maven)
 # + 全栈国内镜像一键大换源器 (PyPI/uv/Conda/npm/Maven/Go/Rust)
 # ==============================================================================

@@ -1,5 +1,6 @@
-﻿# LabBoost v4.1 主控：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
-# -DryRun 只检查；-Auto 安全全自动（默认仅 HIGH）；-Auto -Yes 已确认 MEDIUM/高风险修复。
+﻿# LabBoost v4.3 主控：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
+# -DryRun 只检查（与任何写模式组合直接拒绝）；-Auto 打印破坏清单并确认（-Yes 只跳过该确认）；
+# MEDIUM 需 -IncludeMedium，高风险修复需 -ConfirmHighRisk，环境清理需有选中目标或 -EnvironmentClean。
 # 退出码：0 成功；2 部分失败/残留/只检查发现问题；1 致命错误。
 [CmdletBinding()]
 param(
@@ -9,7 +10,10 @@ param(
     [switch]$Yes,[switch]$SafeMode,[switch]$DryRun,[switch]$PreflightOnly,
     [switch]$ExportReport,[switch]$RetryCenter,[switch]$CheckCache,[switch]$SystemRepair,
     [switch]$KeepLog,[switch]$NoKeepLog,[switch]$NoPurge,[switch]$IncludeMedium,
-    [string]$ExportConfig="",[string]$ImportConfig="",[string]$RestoreBackup="",
+    [switch]$SafeOptimize,[switch]$AppxInventory,[switch]$JunkCleanup,[switch]$ServicePlan,
+    [switch]$ActivationStatus,[switch]$OfficialActivation,[switch]$ConfirmHighRisk,[switch]$EnvironmentClean,
+    [string]$ExportOptProfile="",[string]$ImportOptProfile="",[string]$RestoreServiceBackup="",
+    [string]$ExportConfig="",[string]$ImportConfig="",[string]$RestoreBackup="",[string]$RestoreActivationBackup="",
     [switch]$RestoreRegistry
 )
 $ErrorActionPreference="Continue"
@@ -31,6 +35,7 @@ try{
 . (Join-Path $ModulesDir "BloatwarePurge.ps1")
 . (Join-Path $ModulesDir "DevProfiles.ps1")
 . (Join-Path $ModulesDir "SystemRepair.ps1")
+. (Join-Path $ModulesDir "SafeOptimize.ps1")
 }catch{Write-Host "  [X] 模块加载失败：$($_.Exception.Message)" -ForegroundColor Red;exit 1}
 # === LABBOOST_MODULES_LOAD_END ===
 # === LABBOOST_CONFIG_LOAD_START ===
@@ -48,7 +53,8 @@ if($RefreshCache){$script:LabRefreshCache=$true}
 $script:LabDryRun=[bool]$DryRun
 $script:LabKeepGhostLog=-not $NoKeepLog
 if($KeepLog){$script:LabKeepGhostLog=$true}
-if($SafeMode){$Config.settings.allowAutoPurgeMedium=$false;$Config.settings.enableIfeoShieldInPipeline=$false;$IncludeMedium=$false}
+$script:LabSafeMode=[bool]$SafeMode
+if($SafeMode){$Config.settings.allowAutoPurgeMedium=$false;$Config.settings.enableIfeoShieldInPipeline=$false;$IncludeMedium=$false;$EnvironmentClean=$false}
 Initialize-LabLogger -RootDir $RootDir
 $IsAdmin=Test-IsAdministrator
 $script:PipelineMirrorContext=$null
@@ -68,18 +74,29 @@ function Get-FallbackMirrorContext{
 function Invoke-FullPipeline{
 param([switch]$Confirmed)
 Reset-LabRunStats
-Register-LabExpectedSteps -Names @("运行前预检","运行前备份","流氓软件清理","镜像与下载源检测","校园网核心修复","网络优化","GitHub Hosts","软件与运行库安装","压缩包文件关联","机房系统修复中心","系统优化","舒适度优化","个人配置恢复","诊断报告导出","机房体检")
-$allowMedium=($IncludeMedium -or $Confirmed) -and -not $SafeMode
+Register-LabExpectedSteps -Names @("运行前预检","运行前备份","流氓软件清理","镜像与下载源检测","校园网核心修复","网络优化","GitHub Hosts","软件与运行库安装","压缩包文件关联","机房系统修复中心","系统优化","舒适度优化","个人配置恢复","安全优化与授权状态只检查","诊断报告导出","机房体检")
+# H3: -Yes 只确认流水线本身；MEDIUM 只认 -IncludeMedium，高风险只认 -ConfirmHighRisk。
+$allowMedium=[bool]$IncludeMedium -and -not $SafeMode
 [void](Invoke-LabStepSafely -Name "运行前预检" -Action {Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir})
-[void](Invoke-LabStepSafely -Name "运行前备份" -Action {New-LabPreRunBackup -Config $Config -RootDir $RootDir -CreateRestorePoint:([bool]$Config.settings.createRestorePoint)})
+$backupOutput=Invoke-LabStepSafely -Name "运行前备份" -Action {New-LabPreRunBackup -Config $Config -RootDir $RootDir -CreateRestorePoint:([bool]$Config.settings.createRestorePoint)}
+$backupStatus=$null
+foreach($candidateObject in @($backupOutput)){if($candidateObject -and $candidateObject.PSObject.Properties["Status"]){$backupStatus=[string]$candidateObject.Status}}
+if($backupStatus -ne "Success" -and -not $Confirmed){
+Write-LabLog "运行前备份未完全成功（$backupStatus），且未用 -Yes 明确接受风险：破坏性步骤 fail-closed 跳过，只做安全优化只检查、报告与体检" "ERROR"
+if($Config.settings.enableSafeOptimizeCheckInPipeline){[void](Invoke-LabStepSafely -Name "安全优化与授权状态只检查" -ReadOnly -Action {Invoke-LabSafeOptimizeCheck -Config $Config})}else{[void](Add-LabStepResult -Name "安全优化与授权状态只检查" -Status "Skipped" -Reason "配置 enableSafeOptimizeCheckInPipeline 已关闭")}
+[void](Invoke-LabStepSafely -Name "诊断报告导出" -ReadOnly -Action {Export-LabDiagnosticReport -Config $Config -RootDir $RootDir})
+[void](Invoke-LabStepSafely -Name "机房体检" -ReadOnly -Action {Show-LabMachineAudit -Config $Config})
+Show-LabSummary
+return
+}
 if($NoPurge -or -not $Config.settings.autoPurgeBloatwareInPipeline){
 [void](Add-LabStepResult -Name "流氓软件清理" -Status "Skipped" -Reason "已通过参数或配置关闭")
 }else{
-[void](Invoke-LabStepSafely -Name "流氓软件清理" -Action {Invoke-BloatwarePurge -Config $Config -AutoConfirm -IncludeMedium:$allowMedium})
+[void](Invoke-LabStepSafely -Name "流氓软件清理" -Action {Invoke-BloatwarePurge -Config $Config -AutoConfirm -IncludeMedium:$allowMedium -ConfirmHighRisk:$ConfirmHighRisk -EnvironmentClean:$EnvironmentClean})
 }
 $script:PipelineMirrorContext=Invoke-LabStepSafely -Name "镜像与下载源检测" -Action {Invoke-MirrorDetection -Config $Config}
 if(-not $script:PipelineMirrorContext){$script:PipelineMirrorContext=Get-FallbackMirrorContext;Write-LabLog "镜像检测失败，使用离线缓存与默认源继续" "WARN"}
-[void](Invoke-LabStepSafely -Name "校园网核心修复" -Action {Invoke-LabNetworkCoreRepair -Config $Config -RootDir $RootDir -ConfirmHighRisk:$Confirmed})
+[void](Invoke-LabStepSafely -Name "校园网核心修复" -Action {Invoke-LabNetworkCoreRepair -Config $Config -RootDir $RootDir -ConfirmHighRisk:$ConfirmHighRisk})
 [void](Invoke-LabStepSafely -Name "网络优化" -Action {Invoke-NetworkOptimization -Config $Config -RootDir $RootDir})
 if($Config.settings.enableGitHubHostsBoost){
 [void](Invoke-LabStepSafely -Name "GitHub Hosts" -FailureWhenFalse -Action {Update-GitHubHostsBoost})
@@ -94,7 +111,7 @@ if(Test-Path "C:\Program Files\7-Zip\7zFM.exe"){Repair-ArchiveFileAssociations;[
 else{[PSCustomObject]@{Status="Skipped";Reason="未检测到 7-Zip"}}
 })
 if($Config.settings.enableSystemRepairInPipeline){
-[void](Invoke-LabStepSafely -Name "机房系统修复中心" -Action {Invoke-LabSystemRepairCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $script:PipelineMirrorContext -AutoSafe -ConfirmHighRisk:$Confirmed})
+[void](Invoke-LabStepSafely -Name "机房系统修复中心" -Action {Invoke-LabSystemRepairCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $script:PipelineMirrorContext -AutoSafe -ConfirmHighRisk:$ConfirmHighRisk})
 }else{[void](Add-LabStepResult -Name "机房系统修复中心" -Status "Skipped" -Reason "配置已关闭")}
 [void](Invoke-LabStepSafely -Name "系统优化" -Action {Invoke-SystemOptimization -Config $Config})
 [void](Invoke-LabStepSafely -Name "舒适度优化" -Action {Invoke-ComfortOptimization -Config $Config})
@@ -103,27 +120,38 @@ if(-not $Config.settings.autoImportLabProfile){[PSCustomObject]@{Status="Skipped
 elseif(Test-Path (Join-Path $RootDir "LabProfile.zip") -PathType Leaf){[void](Import-LabUserProfile -RootDir $RootDir -Quiet);[PSCustomObject]@{Status="Success";Reason="已按配置处理 LabProfile.zip"}}
 else{[PSCustomObject]@{Status="Skipped";Reason="未找到 LabProfile.zip"}}
 })
+if($Config.settings.enableSafeOptimizeCheckInPipeline){
+[void](Invoke-LabStepSafely -Name "安全优化与授权状态只检查" -ReadOnly -Action {Invoke-LabSafeOptimizeCheck -Config $Config})
+}else{[void](Add-LabStepResult -Name "安全优化与授权状态只检查" -Status "Skipped" -Reason "配置 enableSafeOptimizeCheckInPipeline 已关闭")}
 [void](Invoke-LabStepSafely -Name "诊断报告导出" -Action {Export-LabDiagnosticReport -Config $Config -RootDir $RootDir})
 [void](Invoke-LabStepSafely -Name "机房体检" -Action {Show-LabMachineAudit -Config $Config})
 Show-LabSummary
 }
 function Invoke-DryRunCheck{
 Reset-LabRunStats
-Register-LabExpectedSteps -Names @("运行前预检","流氓软件只检查","镜像与下载源检测","离线缓存完整性检查","驱动健康检查","机房体检","诊断报告导出")
-Write-LabLog "DryRun 只检查：不会删除软件、安装组件或修改系统设置" "STEP"
-[void](Invoke-LabStepSafely -Name "运行前预检" -Action {Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir})
-[void](Invoke-LabStepSafely -Name "流氓软件只检查" -Action {Invoke-BloatwarePurge -Config $Config -ScanOnly})
-$script:PipelineMirrorContext=Invoke-LabStepSafely -Name "镜像与下载源检测" -Action {Invoke-MirrorDetection -Config $Config}
-[void](Invoke-LabStepSafely -Name "离线缓存完整性检查" -Action {Test-LabOfflineCacheIntegrity -Config $Config -CacheDir $CacheDir -ComputeHash})
-[void](Invoke-LabStepSafely -Name "驱动健康检查" -Action {Get-LabDriverRuntimeHealth -Config $Config -CacheDir $CacheDir -MirrorContext $script:PipelineMirrorContext})
-[void](Invoke-LabStepSafely -Name "机房体检" -Action {Show-LabMachineAudit -Config $Config})
-[void](Invoke-LabStepSafely -Name "诊断报告导出" -Action {Export-LabDiagnosticReport -Config $Config -RootDir $RootDir})
+Register-LabExpectedSteps -Names @("运行前预检","流氓软件只检查","镜像与下载源检测","离线缓存完整性检查","驱动健康检查","安全优化与授权状态只检查","机房体检","诊断报告导出")
+Write-LabLog "DryRun 只检查：不改系统设置；仍会写日志/诊断报告并做镜像/校园网探测" "STEP"
+[void](Invoke-LabStepSafely -Name "运行前预检" -ReadOnly -Action {Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir})
+[void](Invoke-LabStepSafely -Name "流氓软件只检查" -ReadOnly -Action {Invoke-BloatwarePurge -Config $Config -ScanOnly})
+$script:PipelineMirrorContext=Invoke-LabStepSafely -Name "镜像与下载源检测" -ReadOnly -Action {Invoke-MirrorDetection -Config $Config}
+[void](Invoke-LabStepSafely -Name "离线缓存完整性检查" -ReadOnly -Action {Test-LabOfflineCacheIntegrity -Config $Config -CacheDir $CacheDir -ComputeHash})
+[void](Invoke-LabStepSafely -Name "驱动健康检查" -ReadOnly -Action {Get-LabDriverRuntimeHealth -Config $Config -CacheDir $CacheDir -MirrorContext $script:PipelineMirrorContext})
+if($Config.settings.enableSafeOptimizeCheckInPipeline){
+[void](Invoke-LabStepSafely -Name "安全优化与授权状态只检查" -ReadOnly -Action {Invoke-LabSafeOptimizeCheck -Config $Config -SkipActivation:(-not [bool]$Config.settings.activationCheckInDryRun)})
+}else{[void](Add-LabStepResult -Name "安全优化与授权状态只检查" -Status "Skipped" -Reason "配置 enableSafeOptimizeCheckInPipeline 已关闭")}
+[void](Invoke-LabStepSafely -Name "机房体检" -ReadOnly -Action {Show-LabMachineAudit -Config $Config})
+[void](Invoke-LabStepSafely -Name "诊断报告导出" -ReadOnly -Action {Export-LabDiagnosticReport -Config $Config -RootDir $RootDir})
 Show-LabSummary
 }
 function Confirm-FullPipeline{
-if($Yes -or $DryRun){return $true}
-Write-Host "";Write-Host "  即将执行预检备份、HIGH 清理、校园网修复、软件安装、系统修复与优化。" -ForegroundColor Yellow
-Write-Host "  MEDIUM 默认不删；每一步失败都会记录原因并继续。" -ForegroundColor Gray
+if($Yes){return $true}
+Write-Host "";Write-Host "  即将执行全自动流水线，破坏/修改清单：" -ForegroundColor Yellow
+Write-Host "  - 运行前备份（失败则破坏性步骤跳过，除非 -Yes 明确接受）" -ForegroundColor Gray
+Write-Host "  - 流氓软件清理：HIGH 自动删；MEDIUM 仅 -IncludeMedium；环境残留清理仅在有选中目标或 -EnvironmentClean 时" -ForegroundColor Gray
+Write-Host "  - 校园网修复、DNS/网络优化、GitHub Hosts 注入" -ForegroundColor Gray
+Write-Host "  - 软件与运行库下载安装（签名/发布者/哈希校验后才执行）" -ForegroundColor Gray
+Write-Host "  - 系统修复（高风险项仅 -ConfirmHighRisk）、系统优化、舒适度优化" -ForegroundColor Gray
+Write-Host "  - 安全优化只检查（不自动卸载 Appx/改服务/清垃圾）、诊断报告、体检" -ForegroundColor Gray
 $answer=Read-Host "  输入 Y 开始，直接回车取消";return ($answer -match '^[Yy](es)?$')
 }
 function Show-ToolkitSubMenu{
@@ -149,12 +177,12 @@ function Show-InteractiveMenu{
 while($true){
 Show-LabBanner -Version $Config.meta.version -IsAdmin $IsAdmin -CacheDir $CacheDir
 Write-Host "";Write-Host "   [1]全自动武装（确认后执行） [G]幽灵模式 [C]流氓清理 [D]开发环境 [R]系统修复中心"
-Write-Host "   [2]体检 [3]网络优化 [4]软件安装 [5]系统/舒适度 [6]工具箱 [7]离线缓存 [8]清痕迹 [9]还原网络 [T]失败重试 [0]退出"
+Write-Host "   [2]体检 [3]网络优化 [4]软件安装 [5]系统/舒适度 [6]工具箱 [7]离线缓存 [8]清痕迹 [9]还原网络 [Z]安全优化 [T]失败重试 [0]退出"
 $choice=Read-Host "   请输入选项"
 if([string]::IsNullOrWhiteSpace($choice)){continue}
 switch($choice.Trim().ToUpperInvariant()){
-"1"{if(Confirm-FullPipeline){Invoke-FullPipeline};Read-Host "   按 Enter 返回"|Out-Null}
-"G"{if((Confirm-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog) -and (Confirm-FullPipeline)){Invoke-FullPipeline;$code=Get-LabExitCode;[void](Invoke-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog);exit $code}}
+"1"{if(Confirm-FullPipeline){Invoke-FullPipeline -Confirmed:$Yes};Read-Host "   按 Enter 返回"|Out-Null}
+"G"{if((Confirm-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog) -and (Confirm-FullPipeline)){Invoke-FullPipeline -Confirmed:$Yes;$code=Get-LabExitCode;[void](Invoke-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog);exit $code}}
 "C"{Reset-LabRunStats;[void](Invoke-BloatwarePurge -Config $Config);Show-LabSummary}
 "D"{Reset-LabRunStats;Show-DevProfilesMenu -Config $Config -CacheDir $CacheDir -IsAdmin $IsAdmin}
 "R"{Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);[void](New-LabPreRunBackup -Config $Config -RootDir $RootDir);$ctx=Invoke-MirrorDetection -Config $Config;[void](Invoke-LabSystemRepairCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $ctx);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary}
@@ -166,21 +194,54 @@ switch($choice.Trim().ToUpperInvariant()){
 "7"{Reset-LabRunStats;$ctx=Invoke-MirrorDetection -Config $Config;Invoke-SoftwareInstallation -Config $Config -MirrorContext $ctx -CacheDir $CacheDir -DownloadOnly -RefreshCache:$RefreshCache;Show-LabSummary}
 "8"{Invoke-SafeSignOutCleanup}
 "9"{[void](Restore-LabNetworkConfig -RootDir $RootDir)}
+"Z"{Reset-LabRunStats;Show-LabSafeOptimizeMenu -Config $Config -RootDir $RootDir;Show-LabSummary}
 "T"{Show-LabRetryCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $script:PipelineMirrorContext}
 "0"{return}default{Write-Host "   无效输入" -ForegroundColor Red}
 }
 }
 }
 Show-LabBanner -Version $Config.meta.version -IsAdmin $IsAdmin -CacheDir $CacheDir
-$majorModes=@($Auto,$SelfDestruct,$PurgeBloatware,$DevProfile,$SwapMirrors,$UsbRescue,$ExportLiteZip,$DownloadOnly,$Audit,$CheckSources,$RestoreNetwork,$DryRun,$PreflightOnly,$ExportReport,$RetryCenter,$CheckCache,$SystemRepair|Where-Object{$_}).Count
+$stringModes=@($ExportConfig,$ImportConfig,$RestoreBackup,$ExportOptProfile,$ImportOptProfile,$RestoreServiceBackup,$RestoreActivationBackup|Where-Object{-not [string]::IsNullOrWhiteSpace($_)}).Count
+$majorModes=@($Auto,$SelfDestruct,$PurgeBloatware,$DevProfile,$SwapMirrors,$UsbRescue,$ExportLiteZip,$DownloadOnly,$Audit,$CheckSources,$RestoreNetwork,$DryRun,$PreflightOnly,$ExportReport,$RetryCenter,$CheckCache,$SystemRepair,$SafeOptimize,$AppxInventory,$JunkCleanup,$ServicePlan,$ActivationStatus,$OfficialActivation|Where-Object{$_}).Count + $stringModes
 if($majorModes -gt 1){Write-Host "  [X] 不能同时指定多个主模式，请只选择一个。" -ForegroundColor Red;exit 1}
-if($ExportConfig){Reset-LabRunStats;$ok=Export-LabConfig -RootDir $RootDir -DestinationPath $ExportConfig;exit $(if($ok){0}else{2})}
-if($ImportConfig){Reset-LabRunStats;$ok=Import-LabConfig -RootDir $RootDir -SourcePath $ImportConfig;exit $(if($ok){0}else{2})}
+# H1: DryRun 全局闸门，置于所有写操作之前；与写模式/字符串参数组合直接拒绝。
+if($DryRun -and ($stringModes -gt 0 -or $RestoreRegistry -or $IncludeMedium -or $ConfirmHighRisk -or $EnvironmentClean -or $RefreshCache)){
+Write-Host "  [X] -DryRun 只检查，不能与导出/导入/恢复/MEDIUM/高风险/环境清理/刷新缓存组合。" -ForegroundColor Red;exit 1
+}
+if($ExportConfig){Reset-LabRunStats;$ok=Export-LabConfig -RootDir $RootDir -DestinationPath $ExportConfig -Confirmed:$Yes;exit $(if($ok){0}else{2})}
+if($ImportConfig){Reset-LabRunStats;$ok=Import-LabConfig -RootDir $RootDir -SourcePath $ImportConfig -Confirmed:$Yes;exit $(if($ok){0}else{2})}
 if($RestoreBackup){
 Reset-LabRunStats
 if(-not $Yes){$answer=Read-Host "  确认从 $RestoreBackup 恢复？输入 Y 确认";if($answer -notmatch '^[Yy](es)?$'){exit 0}}
-[void](Restore-LabPreRunBackup -RootDir $RootDir -BackupDirectory $RestoreBackup -IncludeRegistry:$RestoreRegistry);Show-LabSummary;exit (Get-LabExitCode)
+[void](Restore-LabPreRunBackup -RootDir $RootDir -BackupDirectory $RestoreBackup -IncludeRegistry:$RestoreRegistry -Confirmed:$Yes);Show-LabSummary;exit (Get-LabExitCode)
 }
+if($ExportOptProfile){Reset-LabRunStats;$ok=Export-LabOptimizationProfile -Path $ExportOptProfile -Confirmed:$Yes;exit $(if($ok){0}else{2})}
+if($ImportOptProfile){
+Reset-LabRunStats
+try{$ids=@(Import-LabOptimizationProfile -Path $ImportOptProfile)}catch{Write-LabLog $_.Exception.Message "ERROR";exit 2}
+try{$profileDir=Join-Path $RootDir "logs";if(-not(Test-Path -LiteralPath $profileDir)){New-Item -ItemType Directory -Path $profileDir -Force|Out-Null};[ordered]@{importedAt=(Get-Date -Format "yyyy-MM-dd HH:mm:ss");selectedIds=$ids}|ConvertTo-Json|Out-File -LiteralPath (Join-Path $profileDir "imported-opt-profile.json") -Encoding UTF8}catch{Write-LabLog "导入选择保存失败：$($_.Exception.Message)" "WARN"}
+foreach($id in $ids){
+switch($id){
+"appx-inventory"{[void](Get-LabAppxInventory)}
+"service-plan"{[void](Get-LabServiceOptimizationPlan)}
+"activation-status"{[void](Get-LabActivationStatus)}
+"junk-temp"{$a=Read-Host "  [黄] 执行垃圾清理？输入 Y 确认";if($a -match '^[Yy]'){[void](Invoke-LabJunkCleanup -Config $Config -Confirmed)}else{Write-LabLog "已跳过黄项 junk-temp" "INFO"}}
+"appx-cleanup"{$a=Read-Host "  [黄] 执行 Appx 候选卸载？输入 Y 确认";if($a -match '^[Yy]'){[void](Invoke-LabAppxCleanup -Confirmed)}else{Write-LabLog "已跳过黄项 appx-cleanup" "INFO"}}
+"service-apply"{$a=Read-Host "  [黄] 执行服务改为手动？输入 Y 确认";if($a -match '^[Yy]'){[void](Invoke-LabServiceOptimization -RootDir $RootDir -Confirmed)}else{Write-LabLog "已跳过黄项 service-apply" "INFO"}}
+"official-activation"{$a=Read-Host "  [黄] 进入正规激活入口？输入 Y 确认";if($a -match '^[Yy]'){[void](Invoke-LabOfficialActivation -RootDir $RootDir)}else{Write-LabLog "已跳过黄项 official-activation" "INFO"}}
+default{Write-LabLog "优化项 $id 已记录选择，无自动执行动作" "INFO"}
+}
+}
+Show-LabSummary;exit (Get-LabExitCode)
+}
+if($RestoreActivationBackup){Reset-LabRunStats;try{[void](Restore-LabActivationBackup -BackupPath $RestoreActivationBackup)}catch{Write-LabLog $_.Exception.Message "ERROR"};Show-LabSummary;exit (Get-LabExitCode)}
+if($RestoreServiceBackup){Reset-LabRunStats;[void](Restore-LabServiceOptimization -BackupPath $RestoreServiceBackup -Confirmed:$Yes);Show-LabSummary;exit (Get-LabExitCode)}
+if($SafeOptimize){Reset-LabRunStats;[void](Invoke-LabSafeOptimizeCheck -Config $Config);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
+if($AppxInventory){Reset-LabRunStats;[void](Get-LabAppxInventory);Show-LabSummary;exit (Get-LabExitCode)}
+if($JunkCleanup){Reset-LabRunStats;[void](Invoke-LabJunkCleanup -Config $Config -Confirmed:$Yes);Show-LabSummary;exit (Get-LabExitCode)}
+if($ServicePlan){Reset-LabRunStats;[void](Get-LabServiceOptimizationPlan);Show-LabSummary;exit (Get-LabExitCode)}
+if($ActivationStatus){Reset-LabRunStats;[void](Get-LabActivationStatus);Show-LabSummary;exit (Get-LabExitCode)}
+if($OfficialActivation){Reset-LabRunStats;[void](Invoke-LabOfficialActivation -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
 if($DryRun){Invoke-DryRunCheck;exit (Get-LabExitCode)}
 if($PreflightOnly){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
 if($ExportReport){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);[void](Show-LabMachineAudit -Config $Config);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
@@ -193,12 +254,14 @@ if($UsbRescue){Reset-LabRunStats;Invoke-UsbShortcutVirusRescue;exit (Get-LabExit
 if($ExportLiteZip){Reset-LabRunStats;$zip=Export-LabLitePackage -RootDir $RootDir -Version $Config.meta.version -NoPrompt:$Yes;exit $(if($zip){0}else{2})}
 if($DevProfile){Reset-LabRunStats;Show-DevProfilesMenu -Config $Config -CacheDir $CacheDir -IsAdmin $IsAdmin;exit (Get-LabExitCode)}
 if($DownloadOnly){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);$ctx=Invoke-MirrorDetection -Config $Config;if(-not $ctx){$ctx=Get-FallbackMirrorContext};Invoke-SoftwareInstallation -Config $Config -MirrorContext $ctx -CacheDir $CacheDir -DownloadOnly -RefreshCache:$RefreshCache;[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
-if($PurgeBloatware){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);[void](New-LabPreRunBackup -Config $Config -RootDir $RootDir);if($Yes){[void](Invoke-BloatwarePurge -Config $Config -AutoConfirm -IncludeMedium:$IncludeMedium)}else{[void](Invoke-BloatwarePurge -Config $Config)};[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
-if($SystemRepair){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);[void](New-LabPreRunBackup -Config $Config -RootDir $RootDir);$ctx=Invoke-MirrorDetection -Config $Config;[void](Invoke-LabSystemRepairCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $ctx -AutoSafe:$Yes -ConfirmHighRisk:$Yes);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
+if($PurgeBloatware){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);$bk=New-LabPreRunBackup -Config $Config -RootDir $RootDir;if($bk.Status -ne "Success" -and -not $Yes){Write-LabLog "备份未完全成功且未用 -Yes 接受风险，已中止清理" "ERROR";[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit 2};if($Yes){[void](Invoke-BloatwarePurge -Config $Config -AutoConfirm -IncludeMedium:$IncludeMedium -ConfirmHighRisk:$ConfirmHighRisk -EnvironmentClean:$EnvironmentClean)}else{[void](Invoke-BloatwarePurge -Config $Config -ConfirmHighRisk:$ConfirmHighRisk -EnvironmentClean:$EnvironmentClean)};[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
+if($SystemRepair){Reset-LabRunStats;[void](Invoke-LabPreflight -Config $Config -RootDir $RootDir -CacheDir $CacheDir);$bk=New-LabPreRunBackup -Config $Config -RootDir $RootDir;if($bk.Status -ne "Success" -and -not $Yes){Write-LabLog "备份未完全成功且未用 -Yes 接受风险，已中止系统修复" "ERROR";[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit 2};$ctx=Invoke-MirrorDetection -Config $Config;[void](Invoke-LabSystemRepairCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir -MirrorContext $ctx -AutoSafe:$Yes -ConfirmHighRisk:$ConfirmHighRisk);[void](Export-LabDiagnosticReport -Config $Config -RootDir $RootDir);Show-LabSummary;exit (Get-LabExitCode)}
 if($RetryCenter){Reset-LabRunStats;Show-LabRetryCenter -Config $Config -RootDir $RootDir -CacheDir $CacheDir;exit (Get-LabExitCode)}
 if($SelfDestruct){
-if($Yes -or (Confirm-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog)){Invoke-FullPipeline -Confirmed:$Yes;$code=Get-LabExitCode;[void](Invoke-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog);exit $code}
+if($Yes -or ((Confirm-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog) -and (Confirm-FullPipeline))){Invoke-FullPipeline -Confirmed:$Yes;$code=Get-LabExitCode;[void](Invoke-LabSelfDestruct -RootDir $RootDir -KeepLog $script:LabKeepGhostLog);exit $code}
 Write-LabLog "已取消幽灵模式" "INFO";exit 0
 }
-if($Auto){Write-LabLog "全自动：默认仅清 HIGH，MEDIUM 需 -Yes/-IncludeMedium" "INFO";Invoke-FullPipeline -Confirmed:$Yes;exit (Get-LabExitCode)}
+if($Auto){
+if(-not (Confirm-FullPipeline)){Write-LabLog "已取消全自动流水线" "INFO";exit 0}
+Write-LabLog "全自动：默认仅清 HIGH；MEDIUM 需 -IncludeMedium，高风险需 -ConfirmHighRisk" "INFO";Invoke-FullPipeline -Confirmed:$Yes;exit (Get-LabExitCode)}
 Show-InteractiveMenu

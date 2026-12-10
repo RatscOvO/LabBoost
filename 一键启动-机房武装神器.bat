@@ -1,10 +1,14 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v4.1
+title LabBoost v4.3.0
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%LabBoost.ps1"
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if not exist "%PS_SCRIPT%" (echo [错误] 未找到 %PS_SCRIPT% & pause & exit /b 1)
-if defined LABBOOST_PS_ARGS (set "PS_ARGS=%LABBOOST_PS_ARGS%" & goto check_admin)
+if not exist "%PS_EXE%" (echo [错误] 未找到 Windows PowerShell 5.1: %PS_EXE% & pause & exit /b 1)
+rem H12: 不信任预置 LABBOOST_PS_ARGS 环境变量；参数一律按白名单重建。
+rem 提权子进程用一次性令牌标记，父进程绝不因提权后退出码而重跑流水线。
+if /i "%~1"=="--labboost-elevated" goto elevated_entry
 set "PS_ARGS="
 :parse_args
 if "%~1"=="" goto check_admin
@@ -61,34 +65,74 @@ if /i "%~1"=="--check-sources" (set "PS_ARGS=%PS_ARGS% -CheckSources" & set "KNO
 if /i "%~1"=="-CheckSources" (set "PS_ARGS=%PS_ARGS% -CheckSources" & set "KNOWN=1")
 if /i "%~1"=="--restore-registry" (set "PS_ARGS=%PS_ARGS% -RestoreRegistry" & set "KNOWN=1")
 if /i "%~1"=="-RestoreRegistry" (set "PS_ARGS=%PS_ARGS% -RestoreRegistry" & set "KNOWN=1")
-if /i "%~1"=="--export-config" (if "%~2"=="" (echo [错误] --export-config 需要路径参数 & exit /b 2) else (set "LABBOOST_EXPORT_CONFIG=%~2" & set "PS_ARGS=%PS_ARGS% -ExportConfig $env:LABBOOST_EXPORT_CONFIG" & set "KNOWN=1" & shift))
-if /i "%~1"=="-ExportConfig" (if "%~2"=="" (echo [错误] -ExportConfig 需要路径参数 & exit /b 2) else (set "LABBOOST_EXPORT_CONFIG=%~2" & set "PS_ARGS=%PS_ARGS% -ExportConfig $env:LABBOOST_EXPORT_CONFIG" & set "KNOWN=1" & shift))
-if /i "%~1"=="--import-config" (if "%~2"=="" (echo [错误] --import-config 需要路径参数 & exit /b 2) else (set "LABBOOST_IMPORT_CONFIG=%~2" & set "PS_ARGS=%PS_ARGS% -ImportConfig $env:LABBOOST_IMPORT_CONFIG" & set "KNOWN=1" & shift))
-if /i "%~1"=="-ImportConfig" (if "%~2"=="" (echo [错误] -ImportConfig 需要路径参数 & exit /b 2) else (set "LABBOOST_IMPORT_CONFIG=%~2" & set "PS_ARGS=%PS_ARGS% -ImportConfig $env:LABBOOST_IMPORT_CONFIG" & set "KNOWN=1" & shift))
-if /i "%~1"=="--restore-backup" (if "%~2"=="" (echo [错误] --restore-backup 需要路径参数 & exit /b 2) else (set "LABBOOST_RESTORE_BACKUP=%~2" & set "PS_ARGS=%PS_ARGS% -RestoreBackup $env:LABBOOST_RESTORE_BACKUP" & set "KNOWN=1" & shift))
-if /i "%~1"=="-RestoreBackup" (if "%~2"=="" (echo [错误] -RestoreBackup 需要路径参数 & exit /b 2) else (set "LABBOOST_RESTORE_BACKUP=%~2" & set "PS_ARGS=%PS_ARGS% -RestoreBackup $env:LABBOOST_RESTORE_BACKUP" & set "KNOWN=1" & shift))
+if /i "%~1"=="--safe-optimize" (set "PS_ARGS=%PS_ARGS% -SafeOptimize" & set "KNOWN=1")
+if /i "%~1"=="-SafeOptimize" (set "PS_ARGS=%PS_ARGS% -SafeOptimize" & set "KNOWN=1")
+if /i "%~1"=="--appx-inventory" (set "PS_ARGS=%PS_ARGS% -AppxInventory" & set "KNOWN=1")
+if /i "%~1"=="-AppxInventory" (set "PS_ARGS=%PS_ARGS% -AppxInventory" & set "KNOWN=1")
+if /i "%~1"=="--junk-cleanup" (set "PS_ARGS=%PS_ARGS% -JunkCleanup" & set "KNOWN=1")
+if /i "%~1"=="-JunkCleanup" (set "PS_ARGS=%PS_ARGS% -JunkCleanup" & set "KNOWN=1")
+if /i "%~1"=="--service-plan" (set "PS_ARGS=%PS_ARGS% -ServicePlan" & set "KNOWN=1")
+if /i "%~1"=="-ServicePlan" (set "PS_ARGS=%PS_ARGS% -ServicePlan" & set "KNOWN=1")
+if /i "%~1"=="--activation-status" (set "PS_ARGS=%PS_ARGS% -ActivationStatus" & set "KNOWN=1")
+if /i "%~1"=="-ActivationStatus" (set "PS_ARGS=%PS_ARGS% -ActivationStatus" & set "KNOWN=1")
+if /i "%~1"=="--official-activation" (set "PS_ARGS=%PS_ARGS% -OfficialActivation" & set "KNOWN=1")
+if /i "%~1"=="-OfficialActivation" (set "PS_ARGS=%PS_ARGS% -OfficialActivation" & set "KNOWN=1")
+if /i "%~1"=="--confirm-high-risk" (set "PS_ARGS=%PS_ARGS% -ConfirmHighRisk" & set "KNOWN=1")
+if /i "%~1"=="-ConfirmHighRisk" (set "PS_ARGS=%PS_ARGS% -ConfirmHighRisk" & set "KNOWN=1")
+if /i "%~1"=="--environment-clean" (set "PS_ARGS=%PS_ARGS% -EnvironmentClean" & set "KNOWN=1")
+if /i "%~1"=="-EnvironmentClean" (set "PS_ARGS=%PS_ARGS% -EnvironmentClean" & set "KNOWN=1")
+if /i "%~1"=="--export-config" (if "%~2"=="" (echo [错误] --export-config 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ExportConfig "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-ExportConfig" (if "%~2"=="" (echo [错误] -ExportConfig 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ExportConfig "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--import-config" (if "%~2"=="" (echo [错误] --import-config 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ImportConfig "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-ImportConfig" (if "%~2"=="" (echo [错误] -ImportConfig 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ImportConfig "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--restore-backup" (if "%~2"=="" (echo [错误] --restore-backup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-RestoreBackup" (if "%~2"=="" (echo [错误] -RestoreBackup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--export-opt-profile" (if "%~2"=="" (echo [错误] --export-opt-profile 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ExportOptProfile "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-ExportOptProfile" (if "%~2"=="" (echo [错误] -ExportOptProfile 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ExportOptProfile "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--import-opt-profile" (if "%~2"=="" (echo [错误] --import-opt-profile 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ImportOptProfile "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-ImportOptProfile" (if "%~2"=="" (echo [错误] -ImportOptProfile 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -ImportOptProfile "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--restore-service-backup" (if "%~2"=="" (echo [错误] --restore-service-backup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreServiceBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-RestoreServiceBackup" (if "%~2"=="" (echo [错误] -RestoreServiceBackup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreServiceBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--restore-activation-backup" (if "%~2"=="" (echo [错误] --restore-activation-backup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreActivationBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="-RestoreActivationBackup" (if "%~2"=="" (echo [错误] -RestoreActivationBackup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreActivationBackup "%~2"" & set "KNOWN=1" & shift))
 if not defined KNOWN (echo [错误] 未知参数: %~1 & echo 请查看 README.md & exit /b 2)
 shift
 goto parse_args
 
+:elevated_entry
+rem 仅接受父进程刚生成的一次性令牌；令牌不匹配说明是预置环境/手动伪造，拒绝。
+if "%~2"=="" (echo [错误] 提权标记缺少令牌 & exit /b 3)
+if not "%~2"=="%LABBOOST_ELEVATION_TOKEN%" (echo [错误] 提权令牌不匹配，拒绝使用环境中的参数 & exit /b 3)
+set "PS_ARGS=%LABBOOST_PS_ARGS_INTERNAL%"
+net session >nul 2>&1
+if %errorlevel% equ 0 goto run_ps
+echo [错误] 提权后仍非管理员，已停止，不会降级重跑。
+exit /b 3
+
 :check_admin
 net session >nul 2>&1
 if %errorlevel% equ 0 goto run_ps
-if defined LABBOOST_ELEVATION_TRIED goto run_ps
-set "LABBOOST_ELEVATION_TRIED=1"
-set "LABBOOST_PS_ARGS=%PS_ARGS%"
+set "LABBOOST_ELEVATION_TOKEN=%RANDOM%%RANDOM%%RANDOM%"
+set "LABBOOST_PS_ARGS_INTERNAL=%PS_ARGS%"
 set "LABBOOST_BAT=%~f0"
-echo 正在请求管理员权限；取消后将以标准用户继续，并明确报告受限项目...
-powershell -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1 }"
+echo 正在请求管理员权限...
+"%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
 set "ELEVATED_RC=%errorlevel%"
-if not "%ELEVATED_RC%"=="1" exit /b %ELEVATED_RC%
-echo [提示] 未获得管理员权限，降级为标准用户模式。
-timeout /t 2 >nul
+rem 1223 = 用户取消 UAC；其余任何退出码（含 1/2）都原样返回，绝不重跑流水线。
+if "%ELEVATED_RC%"=="1223" goto uac_cancelled
+exit /b %ELEVATED_RC%
+
+:uac_cancelled
+echo [提示] 已取消管理员权限。
+set /p "RUN_STANDARD=是否以标准用户运行一次？输入 Y 运行，直接回车退出: "
+if /i not "%RUN_STANDARD%"=="Y" exit /b 1223
+echo [提示] 降级为标准用户模式，机器级项目可能失败或跳过。
+goto run_ps
 
 :run_ps
-cd /d "%TEMP%"
-where pwsh >nul 2>&1
-if %errorlevel% equ 0 (pwsh -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS%) else (powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS%)
+rem 相对路径以脚本目录为基准，不再 cd 到 TEMP；固定 Windows PowerShell 5.1，不用 pwsh 7。
+cd /d "%SCRIPT_DIR%"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS%
 set "RC=%errorlevel%"
-if not "%RC%"=="0" (echo. & echo [提示] LabBoost 返回代码 %RC%：2=部分失败/残留，1=致命错误 & pause)
+if not "%RC%"=="0" (echo. & echo [提示] LabBoost 返回代码 %RC%：2=部分失败/残留/未执行，1=致命错误 & pause)
 exit /b %RC%

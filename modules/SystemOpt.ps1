@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost SystemOpt Module v4.1 - 电源、NTFS底层、SSD磁盘、C盘释放与内存深度优化
+# LabBoost SystemOpt Module v4.3 - 电源、NTFS底层、SSD磁盘、C盘释放与内存深度优化
 # ==============================================================================
 
 function Set-RegistryValueSafe {
@@ -342,29 +342,36 @@ function Invoke-SystemOptimization {
         $script:LabStats.OptimizationsDone.Add("关闭遥测与系统推广")
     }
 
-    # 10. 清理临时垃圾文件释放 C 盘空间
+    # 10. 清理临时垃圾文件释放 C 盘空间（H14: 只清当前用户 Temp，
+    # 系统 Temp 交给 SafeOptimize 黄项单独确认；containment/reparse/年龄复查）
     if ($opt.cleanTempFiles) {
         $freedBytes = 0
         $lockedCount = 0
         $cutoff = (Get-Date).AddDays(-1)
-        $tempTargets = @($env:TEMP, "$env:SystemRoot\Temp")
-        foreach ($dir in $tempTargets) {
-            if ($dir -and (Test-Path $dir)) {
-                $files = Get-ChildItem -Path $dir -Recurse -Force -ErrorAction SilentlyContinue
-                foreach ($f in $files) {
-                    if (-not $f.PSIsContainer -and $f.LastWriteTime -lt $cutoff) {
-                        $len = $f.Length
-                        try {
-                            Remove-Item -Path $f.FullName -Force -ErrorAction Stop
-                            $freedBytes += $len
-                        } catch { $lockedCount++ }
-                    }
+        $userTempRoot = Join-Path $env:LOCALAPPDATA "Temp"
+        if ((Test-Path -LiteralPath $userTempRoot -PathType Container) -and -not (Test-LabReparsePoint -Path $userTempRoot)) {
+            $stack = [System.Collections.Generic.Stack[string]]::new()
+            $stack.Push($userTempRoot)
+            while ($stack.Count -gt 0) {
+                $dir = $stack.Pop()
+                foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                    if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($child.PSIsContainer) { $stack.Push($child.FullName); continue }
+                    if ($child.LastWriteTime -ge $cutoff) { continue }
+                    try {
+                        if (-not (Test-LabPathUnderRoot -Path $child.FullName -Root $userTempRoot)) { $lockedCount++; continue }
+                        $current = Get-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+                        if ($current.LastWriteTime -ge $cutoff -or ($current.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+                        $len = $current.Length
+                        Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+                        $freedBytes += $len
+                    } catch { $lockedCount++ }
                 }
             }
         }
         $freedMB = [math]::Round($freedBytes / 1MB, 2)
         $script:LabStats.DiskFreedMB += $freedMB
-        [void](Add-LabItemResult -Category "系统优化" -Name "临时文件清理" -Status $(if ($lockedCount -eq 0) { "Success" } else { "Partial" }) -Reason "仅清理 1 天前临时文件，释放 $freedMB MB；占用/无权限 $lockedCount 个")
+        [void](Add-LabItemResult -Category "系统优化" -Name "临时文件清理" -Status $(if ($lockedCount -eq 0) { "Success" } else { "Partial" }) -Reason "仅清理当前用户 Temp 中 1 天前文件（系统 Temp 不在此清理），释放 $freedMB MB；占用/无权限 $lockedCount 个")
         $script:LabStats.OptimizationsDone.Add("清理临时垃圾(${freedMB}MB)")
     }
 

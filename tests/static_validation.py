@@ -7,12 +7,12 @@ required = ["LabBoost.ps1","Build-Portable.ps1","config.json","README.md","CHANG
 "一键启动-机房武装神器.bat","全自动一键运行.bat","幽灵模式-装完自动销毁.bat","一键导出最简便携包.bat",
 "modules/Core.ps1","modules/Reliability.ps1","modules/MirrorDetect.ps1","modules/NetworkOpt.ps1",
 "modules/SoftwareInstaller.ps1","modules/Diagnostics.ps1","modules/SystemOpt.ps1","modules/ComfortOpt.ps1",
-"modules/LabToolkit.ps1","modules/BloatwarePurge.ps1","modules/DevProfiles.ps1","modules/SystemRepair.ps1",
+"modules/LabToolkit.ps1","modules/BloatwarePurge.ps1","modules/DevProfiles.ps1","modules/SystemRepair.ps1","modules/SafeOptimize.ps1",
 "tests/Test-LabBoostStatic.ps1","tests/static_validation.py"]
 missing=[x for x in required if not (root/x).is_file()]
 if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
 config=json.loads((root/"config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"]=="4.1.0"
+assert config["meta"]["version"]=="4.3.0"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -26,4 +26,48 @@ for path in root.rglob("*.ps1"):
     stripped=re.sub(r"(?m)#.*$", "", stripped)
     for a,b in [("{","}"),("(",")"),("[","]")]:
         assert stripped.count(a)==stripped.count(b), f"{path} {a}{b} 数量不一致"
+
+# v4.3 安全边界：不得出现破解/第三方激活、禁用 Defender、强卸 Edge 的实现入口。
+all_ps = "\n".join(p.read_bytes().decode("utf-8-sig") for p in root.rglob("*.ps1"))
+for forbidden in ["DisableAntiSpyware", "Set-MpPreference -Disable", "dControl", "kms.03k.org", "kms8.msguides.com", "HEU_KMS", "KMSpico"]:
+    assert forbidden.lower() not in all_ps.lower(), f"发现被排除功能痕迹：{forbidden}"
+safe = (root/"modules/SafeOptimize.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["Get-LabOptimizationCatalog", "Invoke-LabJunkCleanup", "Get-LabAppxInventory",
+               "Get-LabServiceOptimizationPlan", "Get-LabActivationStatus", "Invoke-LabOfficialActivation",
+               "ZyperWinOptimize", "未复制其代码", "不内置任何密钥"]:
+    assert needle in safe, f"SafeOptimize 缺少：{needle}"
+assert config["settings"]["appxCleanupRequireConfirm"] is True
+assert config["settings"]["serviceOptimizationRequireConfirm"] is True
+
+# v4.3 阻断修复静态断言（接线/闸门/白名单/信任锚存在性，不替代实机测试）
+main = (root/"LabBoost.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["-ConfirmHighRisk", "-EnvironmentClean", "DryRun 只检查，不能与",
+               "Invoke-LabSafeOptimizeCheck", "enableSafeOptimizeCheckInPipeline",
+               "activationCheckInDryRun", "Confirm-FullPipeline"]:
+    assert needle in main, f"主脚本缺少阻断修复接线：{needle}"
+bloat = (root/"modules/BloatwarePurge.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["Test-LabSafeDeleteDirectory", "Get-LabSharedInstallLocationOwners",
+               "拒绝执行解释器", "strongProtectedPatterns", "Remove-Item -LiteralPath $target"]:
+    assert needle in bloat, f"BloatwarePurge 缺少：{needle}"
+assert "nav\\." not in bloat.split("BrowserHijackDomainPattern")[1].splitlines()[0], "劫持正则仍含 nav. 通用子串"
+core = (root/"modules/Core.ps1").read_bytes().decode("utf-8-sig")
+assert "ExpectedPublisherPatterns" in core and "签名发布者不匹配" in core
+soft = (root/"modules/SoftwareInstaller.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["Test-LabZipComponentTrust", "componentSha256", "Get-LabExpectedPublishers"]:
+    assert needle in soft, f"SoftwareInstaller 缺少：{needle}"
+rel = (root/"modules/Reliability.ps1").read_bytes().decode("utf-8-sig")
+for needle in ["backup_manifest.json", "Get-LabConfigDiff", "notExecuted", "[switch]$ReadOnly"]:
+    assert needle in rel, f"Reliability 缺少：{needle}"
+assert 'Risk="黄"; Default=$false; Reversible="不可恢复' in safe, "垃圾清理未改黄项"
+assert "Get-LabServiceWhitelist" in safe and "拒绝 Disabled" in safe
+assert "工具无法核验授权来源" in safe and "Restore-LabActivationBackup" in safe
+assert config["settings"]["componentSha256"] == {"aria2":"","jetbrains_mono":"","snipaste":"","trafficmonitor":""}
+assert "strongProtectedPatterns" in config["bloatwareRules"]
+bat = (root/"一键启动-机房武装神器.bat").read_bytes().decode("utf-8")
+assert "title LabBoost v4.3.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
+changelog = (root/"CHANGELOG.md").read_text(encoding="utf-8")
+assert "## 4.3.0" in changelog and "## 4.2.0" in changelog
+readme = (root/"README.md").read_text(encoding="utf-8")
+assert "v4.3" in readme and "不编造哈希" in readme
 print("LabBoost Python 静态验证通过")

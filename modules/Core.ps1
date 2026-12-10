@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost Core Module v4.1 - 核心工具函数、极客UI渲染、日志、可靠下载与缓存管理
+# LabBoost Core Module v4.3 - 核心工具函数、极客UI渲染、日志、可靠下载与缓存管理
 # 兼容 Windows PowerShell 5.1 & PowerShell 7+
 # ==============================================================================
 
@@ -264,7 +264,7 @@ function Test-HttpEndpointLatency {
         $req.Timeout = $TimeoutMs
         $req.ReadWriteTimeout = $TimeoutMs
         $req.AllowAutoRedirect = $true
-        $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/1.0"
+        $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3"
         $resp = $req.GetResponse()
         $code = [int]$resp.StatusCode
         $resp.Close()
@@ -304,6 +304,45 @@ function Test-HttpEndpointLatency {
             Error      = $_.Exception.Message
         }
     }
+}
+
+
+function Test-LabPathUnderRoot {
+    param([string]$Path, [string]$Root)
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) { return $false }
+    try {
+        $full = ([System.IO.Path]::GetFullPath($Path)).TrimEnd('\')
+        $rootFull = ([System.IO.Path]::GetFullPath($Root)).TrimEnd('\')
+        return $full.Equals($rootFull, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $full.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Test-LabReparsePoint {
+    param([string]$Path)
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    } catch { return $false }
+}
+
+function Get-LabSignerCommonName {
+    param([string]$Subject)
+    if ([string]::IsNullOrWhiteSpace($Subject)) { return "" }
+    $m = [regex]::Match($Subject, '(?:^|,\s*)CN=([^,]+)')
+    if ($m.Success) { return $m.Groups[1].Value.Trim().Trim('"') }
+    return $Subject.Trim()
+}
+
+function Test-LabExpectedPublisher {
+    param([string]$Subject, [string[]]$ExpectedPublisherPatterns)
+    if (-not $ExpectedPublisherPatterns -or $ExpectedPublisherPatterns.Count -eq 0) { return $true }
+    if ([string]::IsNullOrWhiteSpace($Subject)) { return $false }
+    $cn = Get-LabSignerCommonName -Subject $Subject
+    foreach ($pat in $ExpectedPublisherPatterns) {
+        if ($cn -match $pat -or $Subject -match $pat) { return $true }
+    }
+    return $false
 }
 
 function Test-DownloadedFileIntegrity {
@@ -356,7 +395,8 @@ function Get-LabFileVerification {
         [int64]$MinSizeBytes = 0,
         [string]$ExpectedSha256 = "",
         [switch]$RequireValidSignature,
-        [switch]$ComputeHash
+        [switch]$ComputeHash,
+        [string[]]$ExpectedPublisherPatterns = @()
     )
     $result = [PSCustomObject]@{
         Valid = $false
@@ -428,6 +468,16 @@ function Get-LabFileVerification {
                     $result.Reason = "Authenticode 签名状态为 $($signature.Status)，拒绝执行该安装包"
                     return $result
                 }
+                if ($ExpectedPublisherPatterns -and $ExpectedPublisherPatterns.Count -gt 0) {
+                    if ($signature.Status -ne "Valid") {
+                        $result.Reason = "要求校验发布者，但 Authenticode 签名状态为 $($signature.Status)，拒绝执行"
+                        return $result
+                    }
+                    if (-not (Test-LabExpectedPublisher -Subject $result.Signer -ExpectedPublisherPatterns $ExpectedPublisherPatterns)) {
+                        $result.Reason = "签名发布者不匹配：实际 [$($result.Signer)]，期望匹配 [$($ExpectedPublisherPatterns -join ' | ')]，拒绝执行"
+                        return $result
+                    }
+                }
             } catch {
                 $result.SignatureStatus = "CheckFailed"
                 if ($RequireValidSignature) {
@@ -455,7 +505,8 @@ function Invoke-LabDownload {
         [int]$RetryCount = 2,
         [string]$ExpectedSha256 = "",
         [switch]$RequireValidSignature,
-        [switch]$RefreshCache
+        [switch]$RefreshCache,
+        [string[]]$ExpectedPublisherPatterns = @()
     )
 
     $forceRefresh = ($RefreshCache -or $script:LabRefreshCache)
@@ -472,7 +523,7 @@ function Invoke-LabDownload {
     }
 
     if (-not $forceRefresh -and (Test-Path $OutFile -PathType Leaf)) {
-        $verify = Get-LabFileVerification -FilePath $OutFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash
+        $verify = Get-LabFileVerification -FilePath $OutFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash -ExpectedPublisherPatterns $ExpectedPublisherPatterns
         if ($verify.Valid) {
             $sizeMB = [math]::Round($verify.SizeBytes / 1MB, 2)
             Write-LabLog "命中本地缓存 [$DisplayName] ($sizeMB MB，SHA256=$($verify.Sha256)，签名=$($verify.SignatureStatus))" "OK"
@@ -529,7 +580,7 @@ function Invoke-LabDownload {
                         "--continue=true", "--auto-file-renaming=false", "--allow-overwrite=true",
                         "--connect-timeout=15", "--timeout=60", "--max-tries=2",
                         "--summary-interval=0", "--console-log-level=warn",
-                        "--user-agent=LabBoost/4.1",
+                        "--user-agent=LabBoost/4.3",
                         "-d", $ariaDir, "-o", $ariaOutName
                     )
                     if ($proxy -and $proxy.Enabled) { $ariaArgs += @("--all-proxy=$($proxy.Url)") }
@@ -555,7 +606,7 @@ function Invoke-LabDownload {
                         "--speed-limit", "10240", "--speed-time", "30",
                         "--retry", "2", "--retry-delay", "2", "--retry-all-errors",
                         "-C", "-",
-                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.1",
+                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3",
                         "-sS", "-w", "`nLABBOOST_HTTP:%{http_code}|%{content_type}|%{size_download}|%{url_effective}",
                         "-o", $tempFile
                     )
@@ -586,7 +637,7 @@ function Invoke-LabDownload {
                 } elseif (-not $downloaded) {
                     $wc = New-Object System.Net.WebClient
                     try {
-                        $wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.1")
+                        $wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3")
                         if ($proxy -and $proxy.Enabled) {
                             $wc.Proxy = New-Object System.Net.WebProxy($proxy.Url)
                         }
@@ -598,7 +649,7 @@ function Invoke-LabDownload {
                 }
 
                 if ($downloaded -and (Test-Path $tempFile -PathType Leaf)) {
-                    $verify = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash
+                    $verify = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -RequireValidSignature:$RequireValidSignature -ComputeHash -ExpectedPublisherPatterns $ExpectedPublisherPatterns
                     if ($verify.Valid) {
                         Move-Item -LiteralPath $tempFile -Destination $OutFile -Force -ErrorAction Stop
                         if (Test-Path "$tempFile.aria2") { Remove-Item -LiteralPath "$tempFile.aria2" -Force -ErrorAction SilentlyContinue }
@@ -641,7 +692,7 @@ function Get-HttpJson {
         [int]$TimeoutSec = 10
     )
     try {
-        return Invoke-RestMethod -Uri $Url -TimeoutSec $TimeoutSec -Headers @{ "User-Agent" = "LabBoost/1.0" } -ErrorAction Stop
+        return Invoke-RestMethod -Uri $Url -TimeoutSec $TimeoutSec -Headers @{ "User-Agent" = "LabBoost/4.3" } -ErrorAction Stop
     } catch {
         Write-LabLog "HTTP JSON 请求失败 $Url：$($_.Exception.Message)" "DEBUG"
         return $null
@@ -654,7 +705,7 @@ function Get-HttpText {
         [int]$TimeoutSec = 10
     )
     try {
-        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec $TimeoutSec -UseBasicParsing -Headers @{ "User-Agent" = "LabBoost/1.0" } -ErrorAction Stop
+        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec $TimeoutSec -UseBasicParsing -Headers @{ "User-Agent" = "LabBoost/4.3" } -ErrorAction Stop
         return $resp.Content
     } catch {
         Write-LabLog "HTTP 文本请求失败 $Url：$($_.Exception.Message)" "DEBUG"

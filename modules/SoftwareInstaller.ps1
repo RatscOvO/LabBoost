@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost SoftwareInstaller Module v4.1
+# LabBoost SoftwareInstaller Module v4.3
 # 支持 Aria2c 16线程下载、边下边装后台异步预取流水线、多源镜像回退、U盘缓存防劫持校验与秒装
 # ==============================================================================
 
@@ -38,6 +38,22 @@ function Expand-LabArchive {
     )
     if (-not (Test-Path $ArchivePath -PathType Leaf)) {
         throw "压缩包不存在：$ArchivePath"
+    }
+    # 解压前校验每个条目路径，拒绝绝对路径/盘符/.. 穿越（zip-slip），不依赖解压工具自身。
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        $archiveCheck = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+        try {
+            foreach ($entry in $archiveCheck.Entries) {
+                $entryName = $entry.FullName.Replace('\', '/')
+                if ($entryName -match '^([A-Za-z]:)?/' -or $entryName -match '(^|/)\.\.(/|$)') {
+                    throw "ZIP 条目路径不安全，拒绝解压：$($entry.FullName)"
+                }
+            }
+        } finally { $archiveCheck.Dispose() }
+    } catch {
+        if ($_.Exception.Message -match 'ZIP 条目路径不安全') { throw }
+        throw "ZIP 条目校验失败，拒绝解压：$($_.Exception.Message)"
     }
     if (-not (Test-Path $DestinationPath)) {
         New-Item -ItemType Directory -Path $DestinationPath -Force -ErrorAction Stop | Out-Null
@@ -116,14 +132,9 @@ public class LabFontNative {
 
 function Resolve-Aria2Urls {
     param($MirrorContext)
+    # C3: ZIP 组件钉死版本，不追 latest；信任锚是配置 SHA256 或内含 exe 签名+发布者，
+    # 第三方 GitHub 代理只作传输。升级版本时必须同步更新 config 的 componentSha256。
     $rawUrl = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
-    try {
-        $rel = Get-HttpJson -Url "https://api.github.com/repos/aria2/aria2/releases/latest" -TimeoutSec 3
-        if ($rel -and $rel.assets) {
-            $asset = $rel.assets | Where-Object { $_.name -match 'win-64bit.*\.zip$' } | Select-Object -First 1
-            if ($asset -and $asset.browser_download_url) { $rawUrl = $asset.browser_download_url }
-        }
-    } catch {}
     return (Expand-GitHubMirrorUrls -RawGitHubUrl $rawUrl -MirrorContext $MirrorContext)
 }
 
@@ -149,29 +160,12 @@ function Resolve-DotNet8DesktopUrls {
 function Resolve-JetBrainsMonoUrls {
     param($MirrorContext)
     $rawUrl = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
-    try {
-        $rel = Get-HttpJson -Url "https://api.github.com/repos/JetBrains/JetBrainsMono/releases/latest" -TimeoutSec 3
-        if ($rel -and $rel.assets) {
-            $asset = $rel.assets | Where-Object { $_.name -match '^JetBrainsMono-[\d\.]+\.zip$' } | Select-Object -First 1
-            if ($asset -and $asset.browser_download_url) { $rawUrl = $asset.browser_download_url }
-        }
-    } catch {}
     return (Expand-GitHubMirrorUrls -RawGitHubUrl $rawUrl -MirrorContext $MirrorContext)
 }
 
 function Resolve-TrafficMonitorUrls {
     param($MirrorContext)
     $rawUrl = "https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.85.1/TrafficMonitor_V1.85.1_x64_Lite.zip"
-    try {
-        $rel = Get-HttpJson -Url "https://api.github.com/repos/zhongyang219/TrafficMonitor/releases/latest" -TimeoutSec 3
-        if ($rel -and $rel.assets) {
-            $asset = $rel.assets | Where-Object { $_.name -match 'x64_Lite\.zip$' } | Select-Object -First 1
-            if (-not $asset) {
-                $asset = $rel.assets | Where-Object { $_.name -match 'x64\.zip$' } | Select-Object -First 1
-            }
-            if ($asset -and $asset.browser_download_url) { $rawUrl = $asset.browser_download_url }
-        }
-    } catch {}
     return (Expand-GitHubMirrorUrls -RawGitHubUrl $rawUrl -MirrorContext $MirrorContext)
 }
 
@@ -453,15 +447,80 @@ function Initialize-VsCodeConfigAndExtensions {
     }
 }
 
+
+function Get-LabExpectedPublishers {
+    param([string]$Id)
+    switch ($Id) {
+        "vcredist_x64" { return @('^Microsoft Corporation$') }
+        "vcredist_x86" { return @('^Microsoft Corporation$') }
+        "dotnet8_desktop" { return @('^Microsoft Corporation$') }
+        "webview2" { return @('^Microsoft Corporation$') }
+        "vscode" { return @('^Microsoft Corporation$') }
+        "7zip" { return @('Igor Pavlov') }
+        "git" { return @('Johannes Schindelin', 'Git for Windows') }
+        "everything" { return @('voidtools', 'David Carpenter') }
+        "snipaste" { return @('Snipaste') }
+        default { return @() }
+    }
+}
+
+function Get-LabComponentSha256 {
+    param($Config, [string]$Id)
+    if ($Config -and $Config.settings -and $Config.settings.componentSha256) {
+        $prop = $Config.settings.componentSha256.PSObject.Properties[$Id]
+        if ($prop -and [string]$prop.Value -match '^[0-9A-Fa-f]{64}$') {
+            return ([string]$prop.Value).ToUpperInvariant()
+        }
+    }
+    return ""
+}
+
+function Test-LabZipComponentTrust {
+    # C3: 无可核实钉死哈希时不编造。ZIP 组件自动执行/安装前必须满足其一：
+    #  (a) config.settings.componentSha256.<id> 提供官方 SHA256 且与压缩包一致；或
+    #  (b) 解压出的内含 exe 带有效 Authenticode 签名且发布者匹配期望名单。
+    # 两者都不满足时拒绝自动执行/启动/入 PATH，并明确提示补哈希。
+    param(
+        $Config,
+        [string]$Id,
+        [string]$ArchivePath,
+        [string]$InnerExePath = ""
+    )
+    $expectedHash = Get-LabComponentSha256 -Config $Config -Id $Id
+    if ($expectedHash) {
+        if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
+            return [PSCustomObject]@{ Trusted = $false; Reason = "压缩包不存在，无法核对配置 SHA256：$ArchivePath" }
+        }
+        $actual = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actual -ieq $expectedHash) {
+            return [PSCustomObject]@{ Trusted = $true; Reason = "压缩包 SHA256 与配置钉死哈希一致" }
+        }
+        return [PSCustomObject]@{ Trusted = $false; Reason = "压缩包 SHA256 与配置钉死哈希不一致（期望 $expectedHash，实际 $actual），拒绝执行" }
+    }
+    if ($InnerExePath -and (Test-Path -LiteralPath $InnerExePath -PathType Leaf)) {
+        $publishers = @(Get-LabExpectedPublishers -Id $Id)
+        if ($publishers.Count -gt 0) {
+            $verify = Get-LabFileVerification -FilePath $InnerExePath -RequireValidSignature -ExpectedPublisherPatterns $publishers
+            if ($verify.Valid) {
+                return [PSCustomObject]@{ Trusted = $true; Reason = "内含 exe 签名有效且发布者匹配：$($verify.Signer)" }
+            }
+            return [PSCustomObject]@{ Trusted = $false; Reason = "未配置 componentSha256.$Id，且内含 exe 签名/发布者校验未通过（$($verify.Reason)）。请从官方渠道核对该版本 ZIP 的 SHA256 后填入 config.json 的 settings.componentSha256.$Id，再重试；在此之前拒绝自动执行" }
+        }
+    }
+    return [PSCustomObject]@{ Trusted = $false; Reason = "未配置 componentSha256.$Id，且无可校验的内含 exe 签名/发布者。请从官方渠道核对该版本 ZIP 的 SHA256 后填入 config.json 的 settings.componentSha256.$Id，再重试；在此之前拒绝自动执行/安装" }
+}
+
 function Test-LabCacheReady {
     param(
         [string]$FilePath,
         [int64]$MinSizeBytes = 102400,
         [switch]$RequireValidSignature,
-        [switch]$RefreshCache
+        [switch]$RefreshCache,
+        [string]$ExpectedSha256 = "",
+        [string[]]$ExpectedPublisherPatterns = @()
     )
     if ($RefreshCache -or $script:LabRefreshCache) { return $false }
-    $verify = Get-LabFileVerification -FilePath $FilePath -MinSizeBytes $MinSizeBytes -RequireValidSignature:$RequireValidSignature
+    $verify = Get-LabFileVerification -FilePath $FilePath -MinSizeBytes $MinSizeBytes -RequireValidSignature:$RequireValidSignature -ExpectedSha256 $ExpectedSha256 -ExpectedPublisherPatterns $ExpectedPublisherPatterns
     return $verify.Valid
 }
 
@@ -570,13 +629,16 @@ function Get-SoftwareComponentDescriptor {
         [string]$Id,
         [string]$CacheDir,
         [string]$ToolsDir,
-        $MirrorContext
+        $MirrorContext,
+        $Config = $null
     )
     $desc = Get-SoftwareComponentDescriptorCore -Id $Id -CacheDir $CacheDir -ToolsDir $ToolsDir -MirrorContext $MirrorContext
     if ($desc) {
         $signedIds = @("vcredist_x64", "vcredist_x86", "dotnet8_desktop", "webview2", "7zip", "git", "everything", "vscode")
         $desc | Add-Member -NotePropertyName RequireValidSignature -NotePropertyValue ($Id -in $signedIds) -Force
         $desc | Add-Member -NotePropertyName Id -NotePropertyValue $Id -Force
+        $desc | Add-Member -NotePropertyName ExpectedSha256 -NotePropertyValue (Get-LabComponentSha256 -Config $Config -Id $Id) -Force
+        $desc | Add-Member -NotePropertyName ExpectedPublisherPatterns -NotePropertyValue @(Get-LabExpectedPublishers -Id $Id) -Force
     }
     return $desc
 }
@@ -657,7 +719,7 @@ function Start-LabPrefetchPipeline {
                     if ($hasAria -and $minSize -ge 5000000) {
                         $aName = Split-Path $tmp -Leaf
                         $aDir = Split-Path $tmp -Parent
-                        & $Aria2Path -x 8 -s 8 -k 1M --continue=true --auto-file-renaming=false --allow-overwrite=true --connect-timeout=12 --timeout=25 --max-tries=2 --summary-interval=0 --console-log-level=error --user-agent=LabBoost/4.0 -d $aDir -o $aName $u 2>$null | Out-Null
+                        & $Aria2Path -x 8 -s 8 -k 1M --continue=true --auto-file-renaming=false --allow-overwrite=true --connect-timeout=12 --timeout=25 --max-tries=2 --summary-interval=0 --console-log-level=error --user-agent=LabBoost/4.3 -d $aDir -o $aName $u 2>$null | Out-Null
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $minSize) -and (Test-HeaderLocal -P $tmp -RealOut $outFile)) {
                             Move-Item -Path $tmp -Destination $outFile -Force -ErrorAction Stop
                             if (Test-Path "$tmp.aria2") { Remove-Item "$tmp.aria2" -Force -ErrorAction SilentlyContinue }
@@ -668,7 +730,7 @@ function Start-LabPrefetchPipeline {
                         if (Test-Path "$tmp.aria2") { Remove-Item "$tmp.aria2" -Force -ErrorAction SilentlyContinue }
                     }
                     if (-not $downloaded -and $hasCurl -and -not $SharedState.Cancel) {
-                        & $curlPath -L -s --fail --ssl-no-revoke --connect-timeout 12 --max-time $Timeout -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.0" -o $tmp $u 2>$null | Out-Null
+                        & $curlPath -L -s --fail --ssl-no-revoke --connect-timeout 12 --max-time $Timeout -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3" -o $tmp $u 2>$null | Out-Null
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $minSize) -and (Test-HeaderLocal -P $tmp -RealOut $outFile)) {
                             Move-Item -Path $tmp -Destination $outFile -Force -ErrorAction Stop
                             $downloaded = $true
@@ -789,10 +851,15 @@ function Invoke-SoftwareInstallation {
     $toolsDir = if ($Config.settings.toolsInstallDir) { $Config.settings.toolsInstallDir } else { "C:\LabTools" }
     $forceRefresh = ($RefreshCache -or $script:LabRefreshCache)
 
-    # 如果本机已有 aria2c，提前激活 16 线程下载加速引擎
+    # 预置 aria2c 不无条件信任：签名+发布者校验通过才激活为下载引擎，否则用 curl。
     $preAria2 = Join-Path $toolsDir "aria2\aria2c.exe"
-    if ($Config.settings.enableAria2Acceleration -and (Test-Path $preAria2)) {
-        $script:LabAria2Exe = $preAria2
+    if ($Config.settings.enableAria2Acceleration -and (Test-Path -LiteralPath $preAria2)) {
+        $preTrust = Test-LabZipComponentTrust -Config $Config -Id "aria2" -ArchivePath (Join-Path $CacheDir "aria2-win64.zip") -InnerExePath $preAria2
+        if ($preTrust.Trusted) {
+            $script:LabAria2Exe = $preAria2
+        } else {
+            Write-LabLog "预置 aria2c 未通过信任校验，不激活为下载引擎，改用 curl：$($preTrust.Reason)" "WARN"
+        }
     }
 
     $enabledSoft = @($Config.software | Where-Object { $_.enabled })
@@ -821,10 +888,10 @@ function Invoke-SoftwareInstallation {
             $remainingItems = $enabledSoft | Where-Object { $_.id -ne "aria2" }
             foreach ($rem in $remainingItems) {
               try {
-                $desc = Get-SoftwareComponentDescriptor -Id $rem.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext
+                $desc = Get-SoftwareComponentDescriptor -Id $rem.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext -Config $Config
                 if (-not $desc) { continue }
                 if ($desc.AlreadyInstalled) { continue }
-                if (-not (Test-LabCacheReady -FilePath $desc.OutFile -MinSizeBytes $desc.MinSizeBytes -RefreshCache:$forceRefresh)) {
+                if (-not (Test-LabCacheReady -FilePath $desc.OutFile -MinSizeBytes $desc.MinSizeBytes -RefreshCache:$forceRefresh -ExpectedSha256 $desc.ExpectedSha256 -ExpectedPublisherPatterns $desc.ExpectedPublisherPatterns)) {
                     $uList = & $desc.Resolver
                     $resolvedUrlCache[$rem.id] = $uList
                     # 跳过队列首项（主线程马上就要下载首项，后台从第 2 个待装包开始超前预取，零冲突最大化并行！）
@@ -861,16 +928,22 @@ function Invoke-SoftwareInstallation {
             "aria2" {
                 $ariaDir = Join-Path $toolsDir "aria2"
                 $ariaExe = Join-Path $ariaDir "aria2c.exe"
-                if (-not $DownloadOnly -and (Test-Path $ariaExe)) {
-                    $script:LabAria2Exe = $ariaExe
-                    Add-ToSystemPath $ariaDir
-                    Write-LabLog "Aria2c 16线程下载加速引擎已就绪！" "OK"
-                    [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Skipped" -Reason "已检测到安装，跳过重装")
+                if (-not $DownloadOnly -and (Test-Path -LiteralPath $ariaExe)) {
+                    $existTrust = Test-LabZipComponentTrust -Config $Config -Id "aria2" -ArchivePath (Join-Path $CacheDir "aria2-win64.zip") -InnerExePath $ariaExe
+                    if ($existTrust.Trusted) {
+                        $script:LabAria2Exe = $ariaExe
+                        Add-ToSystemPath $ariaDir
+                        Write-LabLog "Aria2c 已就绪且信任校验通过（$($existTrust.Reason)）" "OK"
+                        [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Skipped" -Reason "已检测到安装且信任校验通过，跳过重装")
+                    } else {
+                        Write-LabLog "已存在的 aria2c 未通过信任校验，不激活、不入 PATH：$($existTrust.Reason)" "WARN"
+                        [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason $existTrust.Reason)
+                    }
                     break
                 }
                 $pkg = Join-Path $CacheDir "aria2-win64.zip"
-                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1500000 -RefreshCache:$forceRefresh) { @() } else { Resolve-Aria2Urls -MirrorContext $MirrorContext }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1500000 -TimeoutSec 60 -RetryCount 1 -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1500000 -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id "aria2")) { @() } else { Resolve-Aria2Urls -MirrorContext $MirrorContext }
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1500000 -TimeoutSec 60 -RetryCount 1 -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) {
                     Write-LabLog "Aria2c 暂不可用，后续下载将使用系统内置 curl 引擎" "WARN"
                     [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason ("可选加速引擎下载失败：" + $script:LabStats.LastDownloadErrors[$item.name]))
@@ -886,9 +959,14 @@ function Invoke-SoftwareInstallation {
                             $foundTmp = Get-ChildItem -Path $tmpAriaDir -Recurse -Filter "aria2c.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
                             if ($foundTmp) { $tmpAriaExe = $foundTmp.FullName }
                         }
-                        if (Test-Path $tmpAriaExe) {
-                            $script:LabAria2Exe = $tmpAriaExe
-                            Write-LabLog "🚀 已临时激活 Aria2c 16线程引擎，后续离线包将满速并发下载！" "OK"
+                        if (Test-Path -LiteralPath $tmpAriaExe) {
+                            $dlTrust = Test-LabZipComponentTrust -Config $Config -Id "aria2" -ArchivePath $pkg -InnerExePath $tmpAriaExe
+                            if ($dlTrust.Trusted) {
+                                $script:LabAria2Exe = $tmpAriaExe
+                                Write-LabLog "已临时激活 Aria2c 引擎（信任校验通过：$($dlTrust.Reason)）" "OK"
+                            } else {
+                                Write-LabLog "Aria2c 未通过信任校验，不激活，后续用 curl：$($dlTrust.Reason)" "WARN"
+                            }
                         }
                     } catch {}
                     break
@@ -900,12 +978,18 @@ function Invoke-SoftwareInstallation {
                     Expand-LabArchive -ArchivePath $pkg -DestinationPath $tmpExtract
                     $found = Get-ChildItem -Path $tmpExtract -Recurse -Filter "aria2c.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
                     if ($found) {
-                        if (-not (Test-Path $ariaDir)) { New-Item -ItemType Directory -Path $ariaDir -Force | Out-Null }
-                        Copy-Item -Path $found.FullName -Destination $ariaExe -Force
-                        $script:LabAria2Exe = $ariaExe
-                        Add-ToSystemPath $ariaDir
-                        Write-LabLog "🚀 Aria2c 16线程下载内核已激活，后续所有大包将满速狂飙！" "OK"
-                        [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Success" -Reason "安装器或部署流程返回成功，等待安装后复查")
+                        $trust = Test-LabZipComponentTrust -Config $Config -Id "aria2" -ArchivePath $pkg -InnerExePath $found.FullName
+                        if (-not $trust.Trusted) {
+                            Write-LabLog "Aria2c 拒绝激活：$($trust.Reason)" "WARN"
+                            [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason $trust.Reason)
+                        } else {
+                            if (-not (Test-Path $ariaDir)) { New-Item -ItemType Directory -Path $ariaDir -Force | Out-Null }
+                            Copy-Item -LiteralPath $found.FullName -Destination $ariaExe -Force
+                            $script:LabAria2Exe = $ariaExe
+                            Add-ToSystemPath $ariaDir
+                            Write-LabLog "Aria2c 已激活（信任校验通过：$($trust.Reason)）" "OK"
+                            [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Success" -Reason "信任校验通过并已部署，等待安装后复查")
+                        }
                     }
                     Remove-Item $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
                 } catch {
@@ -926,7 +1010,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "VC_redist.x64.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = @("https://aka.ms/vs/17/release/vc_redist.x64.exe")
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 10485760 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 10485760 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -953,7 +1037,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "VC_redist.x86.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = @("https://aka.ms/vs/17/release/vc_redist.x86.exe")
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 8388608 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 8388608 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -980,7 +1064,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "windowsdesktop-runtime-8-win-x64.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 30000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("dotnet8_desktop")) { $resolvedUrlCache["dotnet8_desktop"] } else { Resolve-DotNet8DesktopUrls }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1007,7 +1091,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "MicrosoftEdgeWebview2Setup.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = @("https://go.microsoft.com/fwlink/p/?LinkId=2124703")
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 500000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 500000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1033,11 +1117,17 @@ function Invoke-SoftwareInstallation {
                 }
                 $pkg = Join-Path $CacheDir "JetBrainsMono.zip"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
-                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("jetbrains_mono")) { $resolvedUrlCache["jetbrains_mono"] } else { Resolve-JetBrainsMonoUrls -MirrorContext $MirrorContext }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1000000 -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id "jetbrains_mono")) { @() } elseif ($resolvedUrlCache.ContainsKey("jetbrains_mono")) { $resolvedUrlCache["jetbrains_mono"] } else { Resolve-JetBrainsMonoUrls -MirrorContext $MirrorContext }
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
+                $fontTrust = Test-LabZipComponentTrust -Config $Config -Id "jetbrains_mono" -ArchivePath $pkg
+                if (-not $fontTrust.Trusted) {
+                    Write-LabLog "JetBrains Mono 拒绝安装：$($fontTrust.Reason)" "WARN"
+                    [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason $fontTrust.Reason)
+                    break
+                }
                 Write-LabLog "正在安装并热注册 JetBrains Mono 编程字体..." "INFO"
                 try {
                     $tmpFontDir = Join-Path $CacheDir "_tmp_jbmono"
@@ -1084,7 +1174,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "7z-x64.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1048576 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("7zip")) { $resolvedUrlCache["7zip"] } else { Resolve-7ZipUrls }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1048576 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1048576 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1114,7 +1204,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "Git-64-bit.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 30000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("git")) { $resolvedUrlCache["git"] } else { Resolve-GitUrls -MirrorContext $MirrorContext }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 30000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1145,7 +1235,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "Everything-x64-Setup.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1048576 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("everything")) { $resolvedUrlCache["everything"] } else { Resolve-EverythingUrls }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1048576 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1048576 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1177,14 +1267,28 @@ function Invoke-SoftwareInstallation {
                 }
                 $pkg = Join-Path $CacheDir "Snipaste-x64.zip"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
-                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 8000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("snipaste")) { $resolvedUrlCache["snipaste"] } else { Resolve-SnipasteUrls }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 8000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 8000000 -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id "snipaste")) { @() } elseif ($resolvedUrlCache.ContainsKey("snipaste")) { $resolvedUrlCache["snipaste"] } else { Resolve-SnipasteUrls }
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 8000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
                 Write-LabLog "正在部署 Snipaste 到 $snipDir ..." "INFO"
                 try {
-                    Expand-LabArchive -ArchivePath $pkg -DestinationPath $snipDir
+                    $tmpSnip = Join-Path $CacheDir "_tmp_snipaste"
+                    if (Test-Path $tmpSnip) { Remove-Item $tmpSnip -Recurse -Force -ErrorAction SilentlyContinue }
+                    Expand-LabArchive -ArchivePath $pkg -DestinationPath $tmpSnip
+                    $foundSnip = Get-ChildItem -Path $tmpSnip -Recurse -Filter "Snipaste.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if (-not $foundSnip) { throw "解压后未找到 Snipaste.exe" }
+                    $snipTrust = Test-LabZipComponentTrust -Config $Config -Id "snipaste" -ArchivePath $pkg -InnerExePath $foundSnip.FullName
+                    if (-not $snipTrust.Trusted) {
+                        Write-LabLog "Snipaste 拒绝部署/启动：$($snipTrust.Reason)" "WARN"
+                        [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason $snipTrust.Reason)
+                        Remove-Item $tmpSnip -Recurse -Force -ErrorAction SilentlyContinue
+                        break
+                    }
+                    if (-not (Test-Path $snipDir)) { New-Item -ItemType Directory -Path $snipDir -Force | Out-Null }
+                    Copy-Item -Path (Join-Path $foundSnip.DirectoryName "*") -Destination $snipDir -Recurse -Force
+                    Remove-Item $tmpSnip -Recurse -Force -ErrorAction SilentlyContinue
                     if (Test-Path $snipExe) {
                         New-DesktopShortcut -Name "Snipaste 截图" -TargetPath $snipExe -Description "F1截图 / F3贴图"
                         Start-Process -FilePath $snipExe -ErrorAction SilentlyContinue
@@ -1212,8 +1316,8 @@ function Invoke-SoftwareInstallation {
                 }
                 $pkg = Join-Path $CacheDir "TrafficMonitor-x64.zip"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
-                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("trafficmonitor")) { $resolvedUrlCache["trafficmonitor"] } else { Resolve-TrafficMonitorUrls -MirrorContext $MirrorContext }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 1000000 -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id "trafficmonitor")) { @() } elseif ($resolvedUrlCache.ContainsKey("trafficmonitor")) { $resolvedUrlCache["trafficmonitor"] } else { Resolve-TrafficMonitorUrls -MirrorContext $MirrorContext }
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 1000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1223,7 +1327,11 @@ function Invoke-SoftwareInstallation {
                     if (Test-Path $tmpTm) { Remove-Item $tmpTm -Recurse -Force -ErrorAction SilentlyContinue }
                     Expand-LabArchive -ArchivePath $pkg -DestinationPath $tmpTm
                     $foundTm = Get-ChildItem -Path $tmpTm -Recurse -Filter "TrafficMonitor.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-                    if ($foundTm) {
+                    $tmTrust = if ($foundTm) { Test-LabZipComponentTrust -Config $Config -Id "trafficmonitor" -ArchivePath $pkg -InnerExePath $foundTm.FullName } else { $null }
+                    if ($foundTm -and -not $tmTrust.Trusted) {
+                        Write-LabLog "TrafficMonitor 拒绝部署/启动：$($tmTrust.Reason)" "WARN"
+                        [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Partial" -Reason $tmTrust.Reason)
+                    } elseif ($foundTm) {
                         if (-not (Test-Path $tmDir)) { New-Item -ItemType Directory -Path $tmDir -Force | Out-Null }
                         Copy-Item -Path (Join-Path $foundTm.DirectoryName "*") -Destination $tmDir -Recurse -Force
                         New-DesktopShortcut -Name "TrafficMonitor 网速监控" -TargetPath $tmExe -Description "任务栏实时网速/CPU/内存监控"
@@ -1254,7 +1362,7 @@ function Invoke-SoftwareInstallation {
                 $pkg = Join-Path $CacheDir "VSCodeUserSetup-x64.exe"
                 Wait-LabPrefetchFile -OutFile $pkg -PrefetchCtx $prefetchCtx -MaxWaitSec $timeoutSec
                 $urls = if (Test-LabCacheReady -FilePath $pkg -MinSizeBytes 60000000 -RefreshCache:$forceRefresh) { @() } elseif ($resolvedUrlCache.ContainsKey("vscode")) { $resolvedUrlCache["vscode"] } else { Resolve-VsCodeUrls -MirrorContext $MirrorContext }
-                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 60000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh
+                $ok = Invoke-LabDownload -Urls $urls -OutFile $pkg -DisplayName $item.name -MinSizeBytes 60000000 -TimeoutSec $timeoutSec -RetryCount $retryCount -RequireValidSignature:($requireSignature -and $item.id -in @("vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","7zip","git","everything","vscode")) -RefreshCache:$forceRefresh -ExpectedSha256 (Get-LabComponentSha256 -Config $Config -Id $item.id) -ExpectedPublisherPatterns @(Get-LabExpectedPublishers -Id $item.id)
                 if (-not $ok) { [void](Add-LabItemResult -Category "软件安装" -Name $item.name -Status "Failed" -Reason ("下载失败：" + $script:LabStats.LastDownloadErrors[$item.name])); break }
                 if ($DownloadOnly) { continue }
 
@@ -1286,12 +1394,12 @@ function Invoke-SoftwareInstallation {
             if ($DownloadOnly) {
                 $desc = $null
                 if ($item.id -eq "aria2") {
-                    $desc = [PSCustomObject]@{ OutFile = (Join-Path $CacheDir "aria2-win64.zip"); MinSizeBytes = [int64]1500000; RequireValidSignature = $false }
+                    $desc = [PSCustomObject]@{ OutFile = (Join-Path $CacheDir "aria2-win64.zip"); MinSizeBytes = [int64]1500000; RequireValidSignature = $false; ExpectedSha256 = (Get-LabComponentSha256 -Config $Config -Id "aria2"); ExpectedPublisherPatterns = @() }
                 } else {
-                    $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext
+                    $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext -Config $Config
                 }
                 if ($desc) {
-                    $verify = Get-LabFileVerification -FilePath $desc.OutFile -MinSizeBytes $desc.MinSizeBytes -RequireValidSignature:($requireSignature -and [bool]$desc.RequireValidSignature)
+                    $verify = Get-LabFileVerification -FilePath $desc.OutFile -MinSizeBytes $desc.MinSizeBytes -RequireValidSignature:($requireSignature -and [bool]$desc.RequireValidSignature) -ExpectedSha256 ([string]$desc.ExpectedSha256) -ExpectedPublisherPatterns @($desc.ExpectedPublisherPatterns)
                     if ($verify.Valid) {
                         [void](Add-LabItemResult -Category "离线缓存" -Name $item.name -Status "Success" -Reason "离线包已下载并通过校验：$($desc.OutFile)")
                     } else {
@@ -1310,7 +1418,7 @@ function Invoke-SoftwareInstallation {
                     }
                 }
             } else {
-                $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext
+                $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $MirrorContext -Config $Config
                 $existing = @($script:LabStats.ItemResults | Where-Object { $_.Category -eq "软件安装" -and $_.Name -eq $item.name }) | Select-Object -Last 1
                 if ($desc -and $desc.AlreadyInstalled) {
                     if ($existing -and $existing.Status -eq "Success") {

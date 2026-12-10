@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost LabToolkit Module v4.1
+# LabBoost LabToolkit Module v4.3
 # 极客机房实战百宝箱：GitHub Hosts加速、查杀端口、代码闪电打包、全源巡检、
 # 个人配置时光胶囊、U盘快捷方式病毒专杀、局域网免登秒传、代码防丢热备份、幽灵自毁引擎
 # ==============================================================================
@@ -251,7 +251,7 @@ function Test-AllDownloadSourcesHealth {
         $elapsedMs = 0
         foreach ($u in $e.Urls) {
             if ([string]::IsNullOrWhiteSpace($u)) { continue }
-            $curlArgs = @("-L", "-s", "--range", "0-3", "--connect-timeout", "5", "--max-time", "8", "-A", "Mozilla/5.0 LabBoost/4.1", "-o", "NUL", "-w", "%{http_code}|%{time_total}|%{content_type}")
+            $curlArgs = @("-L", "-s", "--range", "0-3", "--connect-timeout", "5", "--max-time", "8", "-A", "Mozilla/5.0 LabBoost/4.3", "-o", "NUL", "-w", "%{http_code}|%{time_total}|%{content_type}")
             $proxyInfo = Get-LabProxyForDownload
             if ($proxyInfo.Enabled) { $curlArgs += @("--proxy", $proxyInfo.Url) }
             $curlArgs += $u
@@ -348,7 +348,8 @@ function Confirm-LabSelfDestruct {
     Write-Host "  ╔══════════════════════════════════════════════════════════════════════╗" -ForegroundColor Red
     Write-Host "  ║              👻 幽灵武装模式 (装完自动销毁确认)                      ║" -ForegroundColor Red
     Write-Host "  ╚══════════════════════════════════════════════════════════════════════╝" -ForegroundColor Red
-    Write-Host "  开启本模式后，将在完成全部网络优化、软件/插件安装与系统调优后：" -ForegroundColor White
+    Write-Host "  开启本模式后，将先执行全自动流水线（HIGH 清理、校园网/DNS/Hosts 修改、" -ForegroundColor Yellow
+    Write-Host "  软件下载安装、系统修复与优化；MEDIUM/高风险仍需各自开关），完成后：" -ForegroundColor Yellow
     Write-Host "    1. 自动精准销毁 LabBoost 脚本本体、modules\、cache\、logs\" -ForegroundColor Yellow
     if ($KeepLog) {
         Write-Host "    日志与诊断报告会先复制到桌面 LabBoost_logs_*，不会随脚本一起丢失。" -ForegroundColor Green
@@ -1175,7 +1176,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "4.1.0",
+        [string]$Version = "4.3.0",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )
@@ -1206,7 +1207,8 @@ function Export-LabLitePackage {
         "BloatwarePurge.ps1",
         "DevProfiles.ps1",
         "Reliability.ps1",
-        "SystemRepair.ps1"
+        "SystemRepair.ps1",
+        "SafeOptimize.ps1"
     )
     $coreTests = @("Test-LabBoostStatic.ps1", "static_validation.py")
 

@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost NetworkOpt Module v4.1 - 真实UDP测速最快DNS + Windows TCP/IP深度网络优化
+# LabBoost NetworkOpt Module v4.3 - 真实UDP测速最快DNS + Windows TCP/IP深度网络优化
 # ==============================================================================
 
 function Get-PrimaryNetworkAdapter {
@@ -123,8 +123,24 @@ function Save-NetworkBackup {
         $Adapter
     )
     $backupFile = Join-Path $RootDir "logs\network_backup.json"
-    if (Test-Path $backupFile) {
-        return # 保留最早的原始备份，避免多次运行覆盖初始 DHCP 配置
+    if (Test-Path -LiteralPath $backupFile) {
+        # 同机且新鲜才保留最早原始备份；跨机器携带/过期备份归档后重建，
+        # 避免把旧机器 DNS/网卡索引套到新机器。
+        try {
+            $existing = Get-Content -LiteralPath $backupFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $ageDays = 999
+            $parsedTime = [datetime]::MinValue
+            if ([datetime]::TryParse([string]$existing.BackupTime, [ref]$parsedTime)) {
+                $ageDays = ((Get-Date) - $parsedTime).TotalDays
+            }
+            if ($existing.ComputerName -ieq $env:COMPUTERNAME -and $ageDays -le 30) { return }
+            $archive = $backupFile + ".stale." + (Get-Date -Format "yyyyMMddHHmmss")
+            Move-Item -LiteralPath $backupFile -Destination $archive -Force -ErrorAction Stop
+            Write-LabLog "旧网络备份来自 $($existing.ComputerName)（$($existing.BackupTime)），已归档为 $archive 并重建本机备份" "WARN"
+        } catch {
+            Write-LabLog "旧网络备份无法核对，已保留不覆盖：$($_.Exception.Message)" "WARN"
+            return
+        }
     }
 
     try {
@@ -137,6 +153,7 @@ function Save-NetworkBackup {
         }
 
         $backup = [ordered]@{
+            ComputerName   = $env:COMPUTERNAME
             BackupTime     = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             InterfaceName  = $Adapter.Name
             InterfaceIndex = $Adapter.ifIndex
@@ -153,48 +170,54 @@ function Save-NetworkBackup {
 
 function Restore-LabNetworkConfig {
     param([string]$RootDir)
-
     Write-LabLog "正在恢复原始网络与 DNS 配置..." "STEP"
     $backupFile = Join-Path $RootDir "logs\network_backup.json"
     $adapter = Get-PrimaryNetworkAdapter
-
-    if (Test-Path $backupFile) {
-        try {
-            $backup = Get-Content -Path $backupFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            $targetIdx = $backup.InterfaceIndex
-            $checkAdapter = Get-NetAdapter -InterfaceIndex $targetIdx -ErrorAction SilentlyContinue
-            if (-not $checkAdapter -and $adapter) { $targetIdx = $adapter.ifIndex }
-
-            if ($backup.WasStaticDns -and $backup.OriginalDns.Count -gt 0) {
-                Set-DnsClientServerAddress -InterfaceIndex $targetIdx -ServerAddresses $backup.OriginalDns -ErrorAction Stop
-                Write-LabLog "已恢复原静态 DNS: $($backup.OriginalDns -join ', ')" "OK"
-            } else {
-                Set-DnsClientServerAddress -InterfaceIndex $targetIdx -ResetServerAddresses -ErrorAction Stop
-                Write-LabLog "已恢复为自动获取 DNS (DHCP)" "OK"
-            }
-        } catch {
-            Write-LabLog "从备份恢复 DNS 失败，尝试重置为 DHCP: $($_.Exception.Message)" "WARN"
-            if ($adapter) {
-                Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue
-            }
-        }
-    } elseif ($adapter) {
-        Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue
-        Write-LabLog "未找到备份文件，已将当前网卡 [$($adapter.Name)] 重置为自动获取 DNS (DHCP)" "OK"
+    if (-not (Test-Path -LiteralPath $backupFile -PathType Leaf)) {
+        [void](Add-LabItemResult -Category "校园网修复" -Name "网络恢复" -Status "Failed" -Reason "未找到网络备份 $backupFile，未擅自重置 DNS")
+        return [PSCustomObject]@{ Status = "Failed"; Reason = "未找到网络备份，未擅自重置 DNS" }
     }
-
-    # 恢复默认 TCP 关键注册表项并清理 LabBoost GitHub Hosts
+    try {
+        $backup = Get-Content -LiteralPath $backupFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($backup.ComputerName -and $backup.ComputerName -ine $env:COMPUTERNAME) {
+            throw "网络备份来自另一台机器（$($backup.ComputerName)），拒绝套用到本机"
+        }
+        $targetAdapter = $null
+        if ($backup.InterfaceGuid) {
+            $targetAdapter = Get-NetAdapter -ErrorAction SilentlyContinue |
+                Where-Object { [string]$_.InterfaceGuid -ieq [string]$backup.InterfaceGuid } | Select-Object -First 1
+        }
+        if (-not $targetAdapter) {
+            throw "备份中的网卡 GUID $($backup.InterfaceGuid) 在本机不存在，拒绝按索引猜测恢复"
+        }
+        $targetIdx = $targetAdapter.ifIndex
+        if ($backup.WasStaticDns -and @($backup.OriginalDns).Count -gt 0) {
+            foreach ($dns in @($backup.OriginalDns)) {
+                $ip = $null
+                if (-not [System.Net.IPAddress]::TryParse([string]$dns, [ref]$ip)) { throw "备份 DNS 不合法：$dns" }
+            }
+            Set-DnsClientServerAddress -InterfaceIndex $targetIdx -ServerAddresses @($backup.OriginalDns) -ErrorAction Stop
+            Write-LabLog "已恢复原静态 DNS: $($backup.OriginalDns -join ', ')" "OK"
+        } else {
+            Set-DnsClientServerAddress -InterfaceIndex $targetIdx -ResetServerAddresses -ErrorAction Stop
+            Write-LabLog "已恢复为自动获取 DNS (DHCP)" "OK"
+        }
+    } catch {
+        [void](Add-LabItemResult -Category "校园网修复" -Name "网络恢复" -Status "Failed" -Reason $_.Exception.Message)
+        return [PSCustomObject]@{ Status = "Failed"; Reason = $_.Exception.Message }
+    }
     try {
         Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" -Name "NetworkThrottlingIndex" -ErrorAction SilentlyContinue
         if (Get-Command "Remove-GitHubHostsBoost" -ErrorAction SilentlyContinue) {
             Remove-GitHubHostsBoost
         }
         & ipconfig /flushdns | Out-Null
-        Write-LabLog "已刷新系统 DNS 缓存并恢复网络节流与 Hosts 默认值" "OK"
     } catch {
-        Write-LabLog "恢复网络附加项失败：$($_.Exception.Message)" "WARN"
+        [void](Add-LabItemResult -Category "校园网修复" -Name "网络恢复" -Status "Partial" -Reason "DNS 已恢复，附加项清理失败：$($_.Exception.Message)")
+        return [PSCustomObject]@{ Status = "Partial"; Reason = "DNS 已恢复，附加项清理失败" }
     }
-    return [PSCustomObject]@{ Status = "Success"; Reason = "已按备份或 DHCP 恢复 DNS，并清理 LabBoost Hosts 区块" }
+    [void](Add-LabItemResult -Category "校园网修复" -Name "网络恢复" -Status "Success" -Reason "已按本机备份恢复 DNS，并清理 LabBoost Hosts 区块")
+    return [PSCustomObject]@{ Status = "Success"; Reason = "已按本机备份恢复 DNS，并清理 LabBoost Hosts 区块" }
 }
 
 function Invoke-NetworkOptimization {

@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost Reliability Module v4.1
+# LabBoost Reliability Module v4.3
 # 结构化结果、步骤隔离、预检、备份、诊断报告、日志打包、缓存检查、失败重试中心
 # ==============================================================================
 
@@ -7,6 +7,7 @@ $script:LabPreflightReport = $null
 $script:LabBackupDirectory = $null
 $script:LabKeepGhostLog = $true
 $script:LabDryRun = $false
+$script:LabSafeMode = $false
 
 function ConvertTo-LabStatusText {
     param([string]$Status)
@@ -128,9 +129,11 @@ function Invoke-LabStepSafely {
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][scriptblock]$Action,
         [switch]$FailureWhenFalse,
-        [switch]$PartialWhenResidual
+        [switch]$PartialWhenResidual,
+        [switch]$ReadOnly
     )
-    if ($script:LabDryRun -and $Name -notmatch '预检|镜像检测|体检|缓存完整性|诊断报告|驱动|残留复查|网络快照|只检查') {
+    # H10: DryRun 放行靠显式 -ReadOnly，不再靠步骤名正则匹配（曾漏“镜像与下载源检测”）。
+    if ($script:LabDryRun -and -not $ReadOnly) {
         [void](Add-LabStepResult -Name $Name -Status "Skipped" -Reason "DryRun 只检查模式：未执行任何修改" -ElapsedSeconds 0)
         return $null
     }
@@ -218,7 +221,7 @@ function Test-LabCaptivePortal {
         $req.Timeout = $TimeoutSec * 1000
         $req.ReadWriteTimeout = $TimeoutSec * 1000
         $req.AllowAutoRedirect = $false
-        $req.UserAgent = "LabBoost/4.1"
+        $req.UserAgent = "LabBoost/4.3"
         $resp = $req.GetResponse()
         try {
             $result.StatusCode = [int]$resp.StatusCode
@@ -459,7 +462,7 @@ function New-LabPreRunBackup {
         } else {
             try {
                 Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
-                Checkpoint-Computer -Description "LabBoost v4.1 运行前备份 $stamp" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
+                Checkpoint-Computer -Description "LabBoost v4.3 运行前备份 $stamp" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
                 [void](Add-LabItemResult -Category "运行前备份" -Name "Windows 还原点" -Status "Success" -Reason "已请求创建还原点")
                 $saved.Add("Windows 还原点")
             } catch {
@@ -471,7 +474,59 @@ function New-LabPreRunBackup {
         [void](Add-LabItemResult -Category "运行前备份" -Name "Windows 还原点" -Status "Skipped" -Reason "配置未启用自动创建还原点；已保存注册表、Hosts 与网络快照")
     }
 
+    # H11: 扩大备份面（服务启动类型、PATH、电源计划）并写清单供恢复校验。
+    try {
+        $serviceRows = @()
+        if (Get-Command "Get-LabServiceWhitelist" -ErrorAction SilentlyContinue) {
+            foreach ($svcName in @(Get-LabServiceWhitelist)) {
+                $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+                if ($svc) { $serviceRows += [ordered]@{ name=$svcName; startType=[string]$svc.StartType; status=[string]$svc.Status } }
+            }
+        }
+        $serviceRows | ConvertTo-Json -Depth 4 | Out-File -LiteralPath (Join-Path $backupDir "services_snapshot.json") -Encoding UTF8
+        $saved.Add("services_snapshot.json")
+    } catch { $failed.Add("services_snapshot.json：$($_.Exception.Message)") }
+    try {
+        [ordered]@{
+            MachinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+            UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+        } | ConvertTo-Json -Depth 3 | Out-File -LiteralPath (Join-Path $backupDir "path_snapshot.json") -Encoding UTF8
+        $saved.Add("path_snapshot.json")
+    } catch { $failed.Add("path_snapshot.json：$($_.Exception.Message)") }
+    try {
+        $powerOut = & powercfg.exe /getactivescheme 2>&1 | Out-String
+        [System.IO.File]::WriteAllText((Join-Path $backupDir "power_scheme.txt"), $powerOut, (New-Object System.Text.UTF8Encoding($true)))
+        $saved.Add("power_scheme.txt")
+    } catch { $failed.Add("power_scheme.txt：$($_.Exception.Message)") }
+
     $status = if ($failed.Count -eq 0) { "Success" } elseif ($saved.Count -gt 0) { "Partial" } else { "Failed" }
+    try {
+        $manifestFiles = @()
+        foreach ($file in @(Get-ChildItem -LiteralPath $backupDir -File -ErrorAction SilentlyContinue)) {
+            $manifestFiles += [ordered]@{
+                name = $file.Name
+                size = [int64]$file.Length
+                sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+            }
+        }
+        $manifest = [ordered]@{
+            format = "LabBoostPreRunBackup"
+            version = "4.3.0"
+            createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+            computerName = $env:COMPUTERNAME
+            userName = $env:USERNAME
+            backupStatus = $status
+            files = $manifestFiles
+            registryKeys = @($regExports | ForEach-Object { $_.Key })
+            notBackedUp = @("Appx 已卸载包", "计划任务定义", "防火墙规则", "系统/舒适度优化的全部注册表原值", "文件关联全部原值", "IFEO 原 Debugger 值")
+            note = "恢复时只恢复清单内且 SHA256 匹配的文件；注册表 .reg 导入是合并而非回滚，新增键不会被删除。"
+        }
+        [System.IO.File]::WriteAllText((Join-Path $backupDir "backup_manifest.json"),
+            ($manifest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($true)))
+    } catch {
+        $failed.Add("backup_manifest.json：$($_.Exception.Message)")
+        $status = if ($saved.Count -gt 0) { "Partial" } else { "Failed" }
+    }
     $reason = "备份目录 $backupDir；已保存 $($saved.Count) 项"
     if ($failed.Count -gt 0) { $reason += "；失败：" + ($failed -join "；") }
     [void](Add-LabItemResult -Category "运行前备份" -Name "配置与注册表快照" -Status $status -Reason $reason)
@@ -488,7 +543,7 @@ function Get-LabDiagnosticData {
     })
     return [ordered]@{
         GeneratedAt       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.1.0" }
+        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.3.0" }
         RootDir           = $RootDir
         LogFile           = $script:LabLogFile
         BackupDirectory   = $script:LabBackupDirectory
@@ -646,16 +701,19 @@ function Test-LabOfflineCacheIntegrity {
     $ariaPkg = Join-Path $CacheDir "aria2-win64.zip"
     $entries.Add([PSCustomObject]@{
         Name = "Aria2c 16线程下载引擎"; OutFile = $ariaPkg; MinSizeBytes = [int64]1500000; RequireValidSignature = $false
+        ExpectedSha256 = (Get-LabComponentSha256 -Config $Config -Id "aria2"); ExpectedPublisherPatterns = @()
     })
     foreach ($item in @($Config.software | Where-Object { $_.enabled -and $_.id -ne "aria2" })) {
         try {
-            $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $null
+            $desc = Get-SoftwareComponentDescriptor -Id $item.id -CacheDir $CacheDir -ToolsDir $toolsDir -MirrorContext $null -Config $Config
             if ($desc) {
                 $entries.Add([PSCustomObject]@{
                     Name = $item.name
                     OutFile = $desc.OutFile
                     MinSizeBytes = $desc.MinSizeBytes
                     RequireValidSignature = [bool]$desc.RequireValidSignature
+                    ExpectedSha256 = [string]$desc.ExpectedSha256
+                    ExpectedPublisherPatterns = @($desc.ExpectedPublisherPatterns)
                 })
             }
         } catch {
@@ -681,8 +739,9 @@ function Test-LabOfflineCacheIntegrity {
             continue
         }
         $leaf = Split-Path $entry.OutFile -Leaf
-        $expectedHash = if ($manifest.ContainsKey($leaf)) { $manifest[$leaf] } else { "" }
-        $verify = Get-LabFileVerification -FilePath $entry.OutFile -MinSizeBytes $entry.MinSizeBytes -RequireValidSignature:$entry.RequireValidSignature -ComputeHash:($ComputeHash -or $expectedHash) -ExpectedSha256 $expectedHash
+        $pinnedHash = [string]$entry.ExpectedSha256
+        $expectedHash = if ($pinnedHash) { $pinnedHash } elseif ($manifest.ContainsKey($leaf)) { $manifest[$leaf] } else { "" }
+        $verify = Get-LabFileVerification -FilePath $entry.OutFile -MinSizeBytes $entry.MinSizeBytes -RequireValidSignature:$entry.RequireValidSignature -ComputeHash:($ComputeHash -or $expectedHash) -ExpectedSha256 $expectedHash -ExpectedPublisherPatterns @($entry.ExpectedPublisherPatterns)
         if ($verify.Valid) {
             $valid++
             if ($verify.Sha256) { $newManifest[$leaf] = $verify.Sha256 }
@@ -791,32 +850,160 @@ function Get-LabWindowsCompatibility {
 function Test-LabConfigObject {
     param($Candidate)
     $errors = [System.Collections.Generic.List[string]]::new()
-    if (-not $Candidate) { $errors.Add("配置为空") }
-    else {
-        if (-not $Candidate.meta -or -not $Candidate.meta.version) { $errors.Add("缺少 meta.version") }
-        if (-not $Candidate.settings) { $errors.Add("缺少 settings") }
-        if (-not $Candidate.software -or @($Candidate.software).Count -eq 0) { $errors.Add("缺少 software 组件列表") }
-        if (-not $Candidate.bloatwareRules) { $errors.Add("缺少 bloatwareRules") }
+    if (-not $Candidate) { $errors.Add("配置为空"); return [PSCustomObject]@{ Valid=$false; Errors=$errors.ToArray() } }
+    # H16: 完整 schema 校验。配置即权限：类型/范围/正则/DNS/工具目录/扩展 ID 全验，
+    # 字符串 "false" 不再当真值，未知 settings 键直接拒绝。
+    if (-not $Candidate.meta -or [string]$Candidate.meta.version -notmatch '^\d+\.\d+\.\d+$') {
+        $errors.Add("meta.version 必须是 x.y.z 版本号")
+    }
+    if (-not $Candidate.settings) {
+        $errors.Add("缺少 settings")
+    } else {
+        $boolKeys = @("keepCampusDnsAsFallback","enableGitHubHostsBoost","autoPurgeBloatwareInPipeline",
+            "enableAria2Acceleration","enableVsCodeExtensionCache","allowAutoPurgeMedium","createRestorePoint",
+            "verifyAuthenticode","enableSystemRepairInPipeline","enablePrefetchPipeline","enableIfeoShieldInPipeline",
+            "autoImportLabProfile","enableSafeOptimizeCheckInPipeline","appxCleanupRequireConfirm",
+            "serviceOptimizationRequireConfirm","activationCheckInDryRun")
+        $intRanges = @{
+            downloadTimeoutSec = @(10, 3600); downloadRetryCount = @(0, 10)
+            bloatwareCleanupRounds = @(1, 5); bloatwareUninstallTimeoutSec = @(10, 600)
+            junkCleanupMinAgeDays = @(1, 90)
+        }
+        $knownKeys = @($boolKeys) + @($intRanges.Keys) + @("cacheDirName","toolsInstallDir","preferDomesticMirror","minFreeDiskGB","componentSha256")
+        foreach ($prop in $Candidate.settings.PSObject.Properties) {
+            if ($knownKeys -notcontains $prop.Name) { $errors.Add("settings 含未知键：$($prop.Name)") }
+        }
+        foreach ($key in $boolKeys) {
+            $prop = $Candidate.settings.PSObject.Properties[$key]
+            if ($prop -and $prop.Value -isnot [bool]) { $errors.Add("settings.$key 必须是布尔值，不能是字符串/数字") }
+        }
+        foreach ($key in $intRanges.Keys) {
+            $prop = $Candidate.settings.PSObject.Properties[$key]
+            if ($prop) {
+                $isInt = ($prop.Value -is [int] -or $prop.Value -is [long])
+                if (-not $isInt -or $prop.Value -lt $intRanges[$key][0] -or $prop.Value -gt $intRanges[$key][1]) {
+                    $errors.Add("settings.$key 必须是 $($intRanges[$key][0])-$($intRanges[$key][1]) 的整数")
+                }
+            }
+        }
+        $cacheProp = $Candidate.settings.PSObject.Properties["cacheDirName"]
+        if ($cacheProp -and [string]$cacheProp.Value -notmatch '^[A-Za-z0-9._-]+$') {
+            $errors.Add("settings.cacheDirName 必须是单层目录名")
+        }
+        $toolsProp = $Candidate.settings.PSObject.Properties["toolsInstallDir"]
+        if ($toolsProp) {
+            $toolsDir = [string]$toolsProp.Value
+            if ($toolsDir -notmatch '^[A-Za-z]:\\[^"\*\?\[\]]+$' -or $toolsDir -match '\.\.') {
+                $errors.Add("settings.toolsInstallDir 必须是本地绝对路径且不含通配符/..")
+            }
+        }
+        $mirrorProp = $Candidate.settings.PSObject.Properties["preferDomesticMirror"]
+        if ($mirrorProp -and [string]$mirrorProp.Value -notin @("auto","true","false")) {
+            $errors.Add("settings.preferDomesticMirror 只能是 auto/true/false")
+        }
+        $diskProp = $Candidate.settings.PSObject.Properties["minFreeDiskGB"]
+        if ($diskProp -and ($diskProp.Value -is [string] -or [double]$diskProp.Value -lt 0 -or [double]$diskProp.Value -gt 1000)) {
+            $errors.Add("settings.minFreeDiskGB 必须是 0-1000 的数字")
+        }
+        $hashProp = $Candidate.settings.PSObject.Properties["componentSha256"]
+        if ($hashProp) {
+            foreach ($hp in $hashProp.Value.PSObject.Properties) {
+                if ($hp.Name -notin @("aria2","jetbrains_mono","snipaste","trafficmonitor")) {
+                    $errors.Add("settings.componentSha256 含未知组件：$($hp.Name)")
+                } elseif ([string]$hp.Value -ne "" -and [string]$hp.Value -notmatch '^[0-9A-Fa-f]{64}$') {
+                    $errors.Add("settings.componentSha256.$($hp.Name) 必须是空字符串或 64 位十六进制 SHA256")
+                }
+            }
+        }
+    }
+    foreach ($dns in @($Candidate.dnsProviders)) {
+        foreach ($field in @("primary","secondary")) {
+            $value = [string]$dns.$field
+            $ip = $null
+            if ($value -and -not [System.Net.IPAddress]::TryParse($value, [ref]$ip)) {
+                $errors.Add("dnsProviders.$field 不是合法 IP：$value")
+            }
+        }
+    }
+    foreach ($probe in @($Candidate.mirrorProbes)) {
+        if ([string]$probe.url -notmatch '^https://') { $errors.Add("mirrorProbes.url 必须是 https：$($probe.url)") }
+    }
+    $knownSoftware = @("aria2","vcredist_x64","vcredist_x86","dotnet8_desktop","webview2","jetbrains_mono","7zip","git","everything","snipaste","trafficmonitor","vscode")
+    if (-not $Candidate.software -or @($Candidate.software).Count -eq 0) {
+        $errors.Add("缺少 software 组件列表")
+    } else {
+        $seenIds = @{}
         foreach ($item in @($Candidate.software)) {
-            if (-not $item.id -or -not $item.name) { $errors.Add("software 中存在缺少 id/name 的项目") }
+            if ([string]$item.id -notin $knownSoftware) { $errors.Add("software 含未知 id：$($item.id)") }
+            if ($seenIds.ContainsKey([string]$item.id)) { $errors.Add("software id 重复：$($item.id)") }
+            $seenIds[[string]$item.id] = $true
+            if (-not $item.name) { $errors.Add("software $($item.id) 缺少 name") }
+            if ($null -ne $item.enabled -and $item.enabled -isnot [bool]) { $errors.Add("software $($item.id).enabled 必须是布尔值") }
+        }
+    }
+    foreach ($ext in @($Candidate.vscodeExtensions)) {
+        if ([string]$ext.id -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_-]*$') {
+            $errors.Add("vscodeExtensions id 不合法（防参数注入）：$($ext.id)")
+        }
+        if ($null -ne $ext.enabled -and $ext.enabled -isnot [bool]) { $errors.Add("vscodeExtensions $($ext.id).enabled 必须是布尔值") }
+    }
+    foreach ($section in @("systemOptimizations","comfortOptimizations")) {
+        $obj = $Candidate.$section
+        if ($obj) {
+            foreach ($prop in $obj.PSObject.Properties) {
+                if ($prop.Value -isnot [bool]) { $errors.Add("$section.$($prop.Name) 必须是布尔值") }
+            }
+        }
+    }
+    if (-not $Candidate.bloatwareRules) {
+        $errors.Add("缺少 bloatwareRules")
+    } else {
+        $rules = $Candidate.bloatwareRules
+        foreach ($listName in @("protectedPatterns","strongProtectedPatterns","heuristicNamePatterns","roguePublisherPatterns","rogueFolderPatterns","processPatterns")) {
+            foreach ($pat in @($rules.$listName)) {
+                if ($pat -isnot [string]) { $errors.Add("bloatwareRules.$listName 含非字符串项"); continue }
+                try { [void][regex]::new($pat) } catch { $errors.Add("bloatwareRules.$listName 正则不合法：$pat") }
+            }
+        }
+        foreach ($exeName in @($rules.ifeoBlockExecutables)) {
+            if ([string]$exeName -notmatch '^[A-Za-z0-9_.-]+\.exe$') {
+                $errors.Add("ifeoBlockExecutables 含非法 exe 名（不允许路径）：$exeName")
+            }
+        }
+        foreach ($cat in @($rules.categories)) {
+            if (-not $cat.category) { $errors.Add("bloatwareRules.categories 缺少 category") }
+            foreach ($pat in @($cat.patterns)) {
+                try { [void][regex]::new([string]$pat) } catch { $errors.Add("categories 正则不合法：$pat") }
+            }
         }
     }
     return [PSCustomObject]@{ Valid = ($errors.Count -eq 0); Errors = $errors.ToArray() }
 }
 
 function Export-LabConfig {
-    param([string]$RootDir, [string]$DestinationPath)
+    param([string]$RootDir, [string]$DestinationPath, [switch]$Confirmed)
+    if ($script:LabDryRun) {
+        [void](Add-LabItemResult -Category "配置" -Name "导出配置" -Status "Skipped" -Reason "DryRun 只检查，拒绝导出覆盖文件")
+        return $false
+    }
     $source = Join-Path $RootDir "config.json"
-    if (-not (Test-Path $source -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         [void](Add-LabItemResult -Category "配置" -Name "导出配置" -Status "Failed" -Reason "未找到 $source")
         return $false
+    }
+    if ((Test-Path -LiteralPath $DestinationPath -PathType Leaf) -and -not $Confirmed) {
+        $answer = Read-Host "  目标文件已存在：$DestinationPath，输入 Y 覆盖，直接回车取消"
+        if ($answer -notmatch '^[Yy](es)?$') {
+            [void](Add-LabItemResult -Category "配置" -Name "导出配置" -Status "Skipped" -Reason "目标已存在且用户未确认覆盖")
+            return $false
+        }
     }
     try {
         $candidate = Get-Content -LiteralPath $source -Raw -Encoding UTF8 | ConvertFrom-Json
         $check = Test-LabConfigObject -Candidate $candidate
         if (-not $check.Valid) { throw ($check.Errors -join "；") }
         $destDir = Split-Path $DestinationPath -Parent
-        if ($destDir -and -not (Test-Path $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
+        if ($destDir -and -not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
         Copy-Item -LiteralPath $source -Destination $DestinationPath -Force -ErrorAction Stop
         [void](Add-LabItemResult -Category "配置" -Name "导出配置" -Status "Success" -Reason $DestinationPath)
         return $true
@@ -826,20 +1013,79 @@ function Export-LabConfig {
     }
 }
 
+function Get-LabConfigDiff {
+    param($Current, $Candidate)
+    $diff = [System.Collections.Generic.List[string]]::new()
+    $criticalSettings = @("allowAutoPurgeMedium","enableIfeoShieldInPipeline","autoPurgeBloatwareInPipeline",
+        "enableSystemRepairInPipeline","enableGitHubHostsBoost","verifyAuthenticode","toolsInstallDir",
+        "cacheDirName","enablePrefetchPipeline","autoImportLabProfile","junkCleanupMinAgeDays")
+    foreach ($key in $criticalSettings) {
+        $oldValue = if ($Current -and $Current.settings) { [string]$Current.settings.$key } else { "" }
+        $newValue = if ($Candidate -and $Candidate.settings) { [string]$Candidate.settings.$key } else { "" }
+        if ($oldValue -ne $newValue) { $diff.Add("settings.$key：$oldValue -> $newValue") }
+    }
+    if ($Candidate -and $Candidate.settings -and $Candidate.settings.componentSha256) {
+        foreach ($hp in $Candidate.settings.componentSha256.PSObject.Properties) {
+            $oldHash = ""
+            if ($Current -and $Current.settings -and $Current.settings.componentSha256) {
+                $oldProp = $Current.settings.componentSha256.PSObject.Properties[$hp.Name]
+                if ($oldProp) { $oldHash = [string]$oldProp.Value }
+            }
+            if ($oldHash -ne [string]$hp.Value) {
+                $diff.Add("settings.componentSha256.$($hp.Name)：$(if ($oldHash) { '已设置' } else { '空' }) -> $(if ([string]$hp.Value) { '已设置' } else { '空' })")
+            }
+        }
+    }
+    $oldEnabled = @{}
+    foreach ($item in @($Current.software)) { $oldEnabled[[string]$item.id] = [bool]$item.enabled }
+    foreach ($item in @($Candidate.software)) {
+        if ($oldEnabled.ContainsKey([string]$item.id) -and $oldEnabled[[string]$item.id] -ne [bool]$item.enabled) {
+            $diff.Add("software.$($item.id).enabled：$($oldEnabled[[string]$item.id]) -> $($item.enabled)")
+        }
+    }
+    $oldDns = (@($Current.dnsProviders) | ForEach-Object { "$($_.primary)/$($_.secondary)" }) -join ","
+    $newDns = (@($Candidate.dnsProviders) | ForEach-Object { "$($_.primary)/$($_.secondary)" }) -join ","
+    if ($oldDns -ne $newDns) { $diff.Add("dnsProviders 已变化") }
+    $oldExt = (@($Current.vscodeExtensions) | ForEach-Object { $_.id }) -join ","
+    $newExt = (@($Candidate.vscodeExtensions) | ForEach-Object { $_.id }) -join ","
+    if ($oldExt -ne $newExt) { $diff.Add("vscodeExtensions 已变化") }
+    return @($diff)
+}
+
 function Import-LabConfig {
-    param([string]$RootDir, [string]$SourcePath)
+    param([string]$RootDir, [string]$SourcePath, [switch]$Confirmed)
+    if ($script:LabDryRun) {
+        [void](Add-LabItemResult -Category "配置" -Name "导入配置" -Status "Skipped" -Reason "DryRun 只检查，拒绝导入覆盖 config.json")
+        return $false
+    }
     try {
-        if (-not (Test-Path $SourcePath -PathType Leaf)) { throw "导入文件不存在：$SourcePath" }
+        if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) { throw "导入文件不存在：$SourcePath" }
         $candidate = Get-Content -LiteralPath $SourcePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $check = Test-LabConfigObject -Candidate $candidate
         if (-not $check.Valid) { throw ("配置校验失败：" + ($check.Errors -join "；")) }
         $target = Join-Path $RootDir "config.json"
-        if (Test-Path $target) {
+        $current = $null
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            try { $current = Get-Content -LiteralPath $target -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
+        }
+        $diff = @(Get-LabConfigDiff -Current $current -Candidate $candidate)
+        if ($diff.Count -gt 0) {
+            Write-Host "  导入配置关键差异（配置即权限，请核对）：" -ForegroundColor Yellow
+            foreach ($line in ($diff | Select-Object -First 50)) { Write-Host "    $line" -ForegroundColor White }
+            if (-not $Confirmed) {
+                $answer = Read-Host "  输入 Y 确认导入并覆盖 config.json，直接回车取消"
+                if ($answer -notmatch '^[Yy](es)?$') {
+                    [void](Add-LabItemResult -Category "配置" -Name "导入配置" -Status "Skipped" -Reason "用户未确认配置差异")
+                    return $false
+                }
+            }
+        }
+        if (Test-Path -LiteralPath $target) {
             $backup = Join-Path $RootDir ("config.before-import." + (Get-Date -Format "yyyyMMdd_HHmmss") + ".json")
             Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop
         }
         Copy-Item -LiteralPath $SourcePath -Destination $target -Force -ErrorAction Stop
-        [void](Add-LabItemResult -Category "配置" -Name "导入配置" -Status "Success" -Reason "已导入并备份原配置，重新启动 LabBoost 后生效")
+        [void](Add-LabItemResult -Category "配置" -Name "导入配置" -Status "Success" -Reason "已导入并备份原配置，关键差异 $($diff.Count) 项，重新启动 LabBoost 后生效")
         return $true
     } catch {
         [void](Add-LabItemResult -Category "配置" -Name "导入配置" -Status "Failed" -Reason $_.Exception.Message)
@@ -851,63 +1097,130 @@ function Restore-LabPreRunBackup {
     param(
         [string]$RootDir,
         [string]$BackupDirectory,
-        [switch]$IncludeRegistry
+        [switch]$IncludeRegistry,
+        [switch]$Confirmed
     )
-    if ([string]::IsNullOrWhiteSpace($BackupDirectory) -or -not (Test-Path $BackupDirectory -PathType Container)) {
+    if ($script:LabDryRun) {
+        [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Skipped" -Reason "DryRun 只检查，拒绝恢复")
+        return [PSCustomObject]@{ Status = "Skipped"; Reason = "DryRun" }
+    }
+    if ([string]::IsNullOrWhiteSpace($BackupDirectory) -or -not (Test-Path -LiteralPath $BackupDirectory -PathType Container)) {
         [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "备份目录不存在：$BackupDirectory")
         return [PSCustomObject]@{ Status = "Failed"; Reason = "备份目录不存在" }
     }
+    # H11: 恢复清单校验。无清单/清单格式不对/文件哈希不匹配一律拒绝，
+    # 不再导入备份目录里任意 *.reg。
+    $manifestPath = Join-Path $BackupDirectory "backup_manifest.json"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "备份目录缺少 backup_manifest.json，拒绝恢复（旧版无清单备份需人工核对后处理）")
+        return [PSCustomObject]@{ Status = "Failed"; Reason = "缺少备份清单" }
+    }
+    try { $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch {
+        [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "备份清单无法解析：$($_.Exception.Message)")
+        return [PSCustomObject]@{ Status = "Failed"; Reason = "清单无法解析" }
+    }
+    if ($manifest.format -ne "LabBoostPreRunBackup" -or -not $manifest.files) {
+        [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "备份清单格式不合法，拒绝恢复")
+        return [PSCustomObject]@{ Status = "Failed"; Reason = "清单格式不合法" }
+    }
+    if ($manifest.computerName -and $manifest.computerName -ine $env:COMPUTERNAME -and -not $Confirmed) {
+        $answer = Read-Host "  备份来自另一台机器（$($manifest.computerName)，当前 $env:COMPUTERNAME），输入 Y 才继续恢复"
+        if ($answer -notmatch '^[Yy](es)?$') {
+            [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Skipped" -Reason "跨机器备份未确认")
+            return [PSCustomObject]@{ Status = "Skipped"; Reason = "跨机器未确认" }
+        }
+    }
+    $verifiedFiles = @{}
+    foreach ($entry in @($manifest.files)) {
+        $name = [string]$entry.name
+        if ($name -notmatch '^[A-Za-z0-9._-]+$') {
+            [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "清单含非法文件名：$name")
+            return [PSCustomObject]@{ Status = "Failed"; Reason = "清单文件名非法" }
+        }
+        $filePath = Join-Path $BackupDirectory $name
+        if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+            [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "清单文件缺失：$name")
+            return [PSCustomObject]@{ Status = "Failed"; Reason = "清单文件缺失 $name" }
+        }
+        $actualHash = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ine [string]$entry.sha256) {
+            [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "备份文件哈希不匹配：$name，拒绝恢复")
+            return [PSCustomObject]@{ Status = "Failed"; Reason = "哈希不匹配 $name" }
+        }
+        $verifiedFiles[$name.ToLowerInvariant()] = $filePath
+    }
+    Write-LabLog "备份清单校验通过：$($verifiedFiles.Count) 个文件，来自 $($manifest.computerName) $($manifest.createdAt)；未备份项：$($manifest.notBackedUp -join '、')" "INFO"
+    # 恢复前快照当前 config/hosts，避免恢复错了无路可退。
+    try {
+        $preDir = Join-Path (Join-Path $RootDir "logs") ("pre_restore_" + (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + $PID)
+        New-Item -ItemType Directory -Path $preDir -Force -ErrorAction Stop | Out-Null
+        $currentConfig = Join-Path $RootDir "config.json"
+        if (Test-Path -LiteralPath $currentConfig) { Copy-Item -LiteralPath $currentConfig -Destination (Join-Path $preDir "config.json") -Force }
+        $currentHosts = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
+        if (Test-Path -LiteralPath $currentHosts) { Copy-Item -LiteralPath $currentHosts -Destination (Join-Path $preDir "hosts.bak") -Force }
+        Write-LabLog "恢复前当前状态快照：$preDir" "INFO"
+    } catch {
+        [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status "Failed" -Reason "恢复前快照失败，已中止恢复：$($_.Exception.Message)")
+        return [PSCustomObject]@{ Status = "Failed"; Reason = "恢复前快照失败" }
+    }
     $done = [System.Collections.Generic.List[string]]::new()
     $failed = [System.Collections.Generic.List[string]]::new()
-    $configBackup = Join-Path $BackupDirectory "config.json"
-    if (Test-Path $configBackup) {
+    if ($verifiedFiles.ContainsKey("config.json")) {
         try {
-            Copy-Item -LiteralPath $configBackup -Destination (Join-Path $RootDir "config.json") -Force -ErrorAction Stop
+            $candidate = Get-Content -LiteralPath $verifiedFiles["config.json"] -Raw -Encoding UTF8 | ConvertFrom-Json
+            $check = Test-LabConfigObject -Candidate $candidate
+            if (-not $check.Valid) { throw ("备份 config 校验失败：" + ($check.Errors -join "；")) }
+            Copy-Item -LiteralPath $verifiedFiles["config.json"] -Destination (Join-Path $RootDir "config.json") -Force -ErrorAction Stop
             $done.Add("config.json")
         } catch { $failed.Add("config.json：$($_.Exception.Message)") }
     }
-    $hostsBackup = Join-Path $BackupDirectory "hosts.bak"
-    if (Test-Path $hostsBackup) {
+    if ($verifiedFiles.ContainsKey("hosts.bak")) {
         if (-not (Test-IsAdministrator)) {
             $failed.Add("hosts：恢复需要管理员权限")
         } else {
             try {
-                Copy-Item -LiteralPath $hostsBackup -Destination (Join-Path $env:SystemRoot "System32\drivers\etc\hosts") -Force -ErrorAction Stop
+                Copy-Item -LiteralPath $verifiedFiles["hosts.bak"] -Destination (Join-Path $env:SystemRoot "System32\drivers\etc\hosts") -Force -ErrorAction Stop
                 & ipconfig /flushdns | Out-Null
                 $done.Add("hosts")
             } catch { $failed.Add("hosts：$($_.Exception.Message)") }
         }
     }
-    $networkBackup = Join-Path $BackupDirectory "network_backup.json"
-    if (Test-Path $networkBackup) {
+    if ($verifiedFiles.ContainsKey("network_backup.json")) {
         try {
             $logDir = Join-Path $RootDir "logs"
             New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-            Copy-Item -LiteralPath $networkBackup -Destination (Join-Path $logDir "network_backup.json") -Force -ErrorAction Stop
-            Restore-LabNetworkConfig -RootDir $RootDir
-            $done.Add("DNS/网络")
+            Copy-Item -LiteralPath $verifiedFiles["network_backup.json"] -Destination (Join-Path $logDir "network_backup.json") -Force -ErrorAction Stop
+            $netResult = Restore-LabNetworkConfig -RootDir $RootDir
+            if ($netResult -and $netResult.Status -eq "Success") { $done.Add("DNS/网络") }
+            else { $failed.Add("DNS/网络：$(if ($netResult) { $netResult.Reason } else { '无返回' })") }
         } catch { $failed.Add("DNS/网络：$($_.Exception.Message)") }
     }
     if ($IncludeRegistry) {
-        foreach ($regFile in @(Get-ChildItem -LiteralPath $BackupDirectory -Filter "*.reg" -File -ErrorAction SilentlyContinue)) {
+        foreach ($name in @($verifiedFiles.Keys | Where-Object { $_ -like "*.reg" } | Sort-Object)) {
             try {
-                $proc = Start-Process -FilePath "reg.exe" -ArgumentList @("import", $regFile.FullName) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
-                if ($proc.ExitCode -eq 0) { $done.Add($regFile.Name) } else { $failed.Add("$($regFile.Name)：reg.exe 退出码 $($proc.ExitCode)") }
-            } catch { $failed.Add("$($regFile.Name)：$($_.Exception.Message)") }
+                $proc = Start-Process -FilePath "reg.exe" -ArgumentList @("import", $verifiedFiles[$name]) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
+                if ($proc.ExitCode -eq 0) { $done.Add($name) } else { $failed.Add("$name：reg.exe 退出码 $($proc.ExitCode)") }
+            } catch { $failed.Add("$name：$($_.Exception.Message)") }
         }
     }
     $status = if ($failed.Count -eq 0 -and $done.Count -gt 0) { "Success" } elseif ($done.Count -gt 0) { "Partial" } else { "Failed" }
     $reason = "已恢复：$($done -join '、')"
     if ($failed.Count -gt 0) { $reason += "；失败：$($failed -join '；')" }
-    if (-not $IncludeRegistry) { $reason += "；注册表快照未导入（需显式 -RestoreRegistry）" }
+    if (-not $IncludeRegistry) { $reason += "；注册表快照未导入（需显式 -RestoreRegistry；导入为合并非回滚）" }
     [void](Add-LabItemResult -Category "备份恢复" -Name "运行前备份" -Status $status -Reason $reason)
     return [PSCustomObject]@{ Status = $status; Reason = $reason }
 }
 
 function Get-LabExitCode {
-    $hasFailure = @($script:LabStats.ItemResults | Where-Object { $_.Status -in @("Failed", "Partial", "Residual") }).Count -gt 0
+    $hasFailure = @($script:LabStats.ItemResults | Where-Object { $_.Status -in @("Failed", "Partial", "Residual", "NotExecuted") }).Count -gt 0
     $hasStepFailure = @($script:LabStats.StepResults | Where-Object { $_.Status -in @("Failed", "Partial", "Residual", "NotExecuted") }).Count -gt 0
-    if ($hasFailure -or $hasStepFailure -or $script:LabStats.BloatwareResidualCount -gt 0) {
+    $doneNames = @($script:LabStats.StepResults | ForEach-Object { $_.Name })
+    $notExecuted = @()
+    if ($script:LabStats.ExpectedSteps) {
+        $notExecuted = @($script:LabStats.ExpectedSteps | Where-Object { $doneNames -notcontains $_ })
+    }
+    if ($hasFailure -or $hasStepFailure -or $notExecuted.Count -gt 0 -or $script:LabStats.BloatwareResidualCount -gt 0) {
         return 2
     }
     return 0

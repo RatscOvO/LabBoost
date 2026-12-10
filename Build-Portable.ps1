@@ -1,4 +1,4 @@
-﻿# LabBoost v4.1 单文件便携包构建器：合并模块并内嵌 config.json，不复制第三方代码。
+﻿# LabBoost v4.3 单文件便携包构建器：合并模块并内嵌 config.json，不复制第三方代码。
 [CmdletBinding()]
 param(
     [string]$RootDir = $PSScriptRoot,
@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 }
 $mainPath = Join-Path $RootDir "LabBoost.ps1"
 $configPath = Join-Path $RootDir "config.json"
-$modules = @("Core.ps1","Reliability.ps1","MirrorDetect.ps1","NetworkOpt.ps1","SoftwareInstaller.ps1","Diagnostics.ps1","SystemOpt.ps1","ComfortOpt.ps1","LabToolkit.ps1","BloatwarePurge.ps1","DevProfiles.ps1","SystemRepair.ps1")
+$modules = @("Core.ps1","Reliability.ps1","MirrorDetect.ps1","NetworkOpt.ps1","SoftwareInstaller.ps1","Diagnostics.ps1","SystemOpt.ps1","ComfortOpt.ps1","LabToolkit.ps1","BloatwarePurge.ps1","DevProfiles.ps1","SystemRepair.ps1","SafeOptimize.ps1")
 foreach ($required in @($mainPath, $configPath) + @($modules | ForEach-Object { Join-Path (Join-Path $RootDir "modules") $_ })) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "缺少必需文件：$required" }
 }
