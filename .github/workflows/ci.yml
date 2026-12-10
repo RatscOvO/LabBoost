@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  windows-powershell51:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse and static tests
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          .\tests\Test-LabBoostStatic.ps1
+      - name: Build portable and parse
+        shell: powershell
+        run: |
+          .\Build-Portable.ps1
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\dist\LabBoost-AllInOne.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) { exit 1 }
