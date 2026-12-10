@@ -1,6 +1,6 @@
-# LabBoost v4.3.1 — 学校机房可靠性、系统修复与安全优化版
+# LabBoost v4.4.0 — 学校机房可靠性、系统修复与安全优化版
 
-LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。v4.3 修复了 v4.2 审查报告的 14 项阻断问题；v4.3.1 修复二阶段审查问题：**UAC 提权参数传递、注册表备份空格键名、下载哈希钉死、备份闸门拆分、非穿透遍历、局域网秒传鉴权**，并做克制的终端/报告 UI 改造（去 Emoji、[OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章、ANSI VT 配色失败回退、HTML 报告 KPI 卡片）。
+LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。v4.3 修复了 v4.2 审查报告的 14 项阻断问题；v4.4.0 新增课程预设、下机交作业打包、运行前后对比与 UI 升级；v4.3.1 修复二阶段审查问题：**UAC 提权参数传递、注册表备份空格键名、下载哈希钉死、备份闸门拆分、非穿透遍历、局域网秒传鉴权**，并做克制的终端/报告 UI 改造（去 Emoji、[OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章、ANSI VT 配色失败回退、HTML 报告 KPI 卡片）。
 
 > 设计理念参考了公开项目 Win11Debloat、Sophia Script、lab-setup 的克制、配置导入导出、可恢复、模块化、版本适配、DryRun、校验和与失败退出码思路；未复制其代码。
 >
@@ -137,3 +137,11 @@ powershell -ExecutionPolicy Bypass -File .\dist\LabBoost-AllInOne.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\tests\Test-LabBoostStatic.ps1
 python .\tests\static_validation.py .
 ```
+
+
+## v4.4.0 新功能
+
+- 课程预设：`.\LabBoost.ps1 -CoursePreset cpp|java|python|web`（或开发环境菜单 6-9），执行前打印组件清单确认；cpp=w64devkit+VS Code C/C++ 配置（扩展需手动装 ms-vscode.cpptools，不假装已装），java=OpenJDK21+Maven+阿里云源，python=uv+清华源（解释器用 `uv python install 3.12`），web=Node22+npmmirror。
+- 下机交作业打包：应急工具箱 [13]，选项目目录、学号/姓名/实验名（记住上次），排除 .git/node_modules/bin/obj/build/dist/__pycache__/.venv/.vs，按 `学号-姓名-实验名_yyyyMMdd.zip` 打到桌面，可同步 U 盘。
+- 运行前后对比：终端汇总与 HTML 报告顶部展示清理空间/DNS 延迟/已装组件/修复异常，汇总末尾给出带真实备份路径的回滚命令与重试命令；HTML 支持状态筛选与一键复制命令（纯离线）。
+- 残留修复：UAC 参数文件空格路径引号、[[WARN] 双括号；dev_uv/dev_openjdk21/dev_maven 不编造哈希，继续用官方 checksum 文件动态校验（official-dynamic），取不到 fail-closed。

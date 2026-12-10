@@ -1,7 +1,7 @@
 {
   "meta": {
-    "name": "LabBoost 机房一键武装神器 (v4.3.1 二阶段审查修复版)",
-    "version": "4.3.1",
+    "name": "LabBoost 机房一键武装神器 (v4.4.0 课程预设版)",
+    "version": "4.4.0",
     "author": "LabBoost",
     "autoCountdownSeconds": 5
   },
@@ -268,6 +268,61 @@
       "enabled": true
     }
   ],
+  "coursePresets": {
+    "cpp": {
+      "name": "C/C++ 课程预设",
+      "description": "w64devkit 编译套件 + VS Code C/C++ 用户设置（扩展需另行安装）",
+      "components": [
+        "w64devkit v2.12.0 (GCC / G++ / GDB / Make，settings.componentSha256.dev_w64devkit 钉死校验)",
+        "VS Code 用户 settings.json 写入 C_Cpp.default.compilerPath 与 intelliSenseMode（写入前备份，原文件非标准 JSON 时不覆盖）",
+        "提示安装 VS Code 扩展 ms-vscode.cpptools（本预设不自动安装，不假装已装）"
+      ]
+    },
+    "java": {
+      "name": "Java 课程预设",
+      "description": "Adoptium OpenJDK 21 + Apache Maven 3.9.x + 阿里云仓库",
+      "components": [
+        "Adoptium OpenJDK 21 (JAVA_HOME 与 PATH，官方 SHA256 动态校验，见 componentChecksumModes.dev_openjdk21)",
+        "Apache Maven 3.9.x (MAVEN_HOME 与 PATH，Apache 官方 SHA512 动态校验，见 componentChecksumModes.dev_maven)",
+        "阿里云公共仓库写入 Maven conf/settings.xml 与用户 ~/.m2/settings.xml（写入前备份）"
+      ]
+    },
+    "python": {
+      "name": "Python 课程预设",
+      "description": "uv / uvx 极速管理器 + 清华 PyPI 镜像（uv 本身不含 Python 解释器）",
+      "components": [
+        "uv / uvx (官方 .sha256 动态校验，见 componentChecksumModes.dev_uv；加入 PATH)",
+        "清华 PyPI 镜像写入 pip.ini 与 uv.toml（写入前备份）",
+        "提示运行 uv python install 3.12 安装 Python 解释器（本预设不直接安装解释器）"
+      ]
+    },
+    "web": {
+      "name": "Web 前端课程预设",
+      "description": "Node.js LTS v22 绿色版 + corepack/pnpm + 阿里云 npmmirror",
+      "components": [
+        "Node.js LTS v22 绿色版 (官方 SHASUMS256.txt 动态校验，加入 PATH)",
+        "corepack 启用（pnpm / yarn 按需拉取）",
+        "阿里云 npmmirror 写入 npm 配置与用户 ~/.npmrc（已有 .npmrc 不覆盖）"
+      ]
+    }
+  },
+  "componentChecksumModes": {
+    "dev_uv": {
+      "checksumMode": "official-dynamic",
+      "pinnedSha256Field": "settings.componentSha256.dev_uv",
+      "note": "该字段为空是刻意的，不编造哈希：运行时从官方 uv-x86_64-pc-windows-msvc.zip.sha256 动态取 SHA256 校验，取不到则 fail-closed 拒绝下载。checksumMode 不能放进 settings 或 componentSha256（Test-LabConfigObject 会拒绝未知键/未知组件），故说明字段放顶层。"
+    },
+    "dev_openjdk21": {
+      "checksumMode": "official-dynamic",
+      "pinnedSha256Field": "settings.componentSha256.dev_openjdk21",
+      "note": "该字段为空是刻意的，不编造哈希：运行时从 Adoptium 官方 .sha256.txt 或 api.adoptium.net checksum 接口动态取 SHA256 校验，取不到则 fail-closed 拒绝下载。"
+    },
+    "dev_maven": {
+      "checksumMode": "official-dynamic",
+      "pinnedSha256Field": "settings.componentSha256.dev_maven",
+      "note": "该字段为空是刻意的，不编造哈希：运行时从 Apache 官方 .sha512 动态取 SHA512 校验（若改填 pinned 字段则按 SHA256 校验），取不到则 fail-closed 拒绝下载。"
+    }
+  },
   "systemOptimizations": {
     "highPerformancePowerPlan": true,
     "disableSleepAndMonitorTimeout": true,

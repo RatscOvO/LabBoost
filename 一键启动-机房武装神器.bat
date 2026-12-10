@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v4.3.1
+title LabBoost v4.4.0
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%LabBoost.ps1"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -98,6 +98,8 @@ if /i "%~1"=="--restore-service-backup" (if "%~2"=="" (echo [错误] --restore-s
 if /i "%~1"=="-RestoreServiceBackup" (if "%~2"=="" (echo [错误] -RestoreServiceBackup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreServiceBackup "%~2"" & set "KNOWN=1" & shift))
 if /i "%~1"=="--restore-activation-backup" (if "%~2"=="" (echo [错误] --restore-activation-backup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreActivationBackup "%~2"" & set "KNOWN=1" & shift))
 if /i "%~1"=="-RestoreActivationBackup" (if "%~2"=="" (echo [错误] -RestoreActivationBackup 需要路径参数 & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -RestoreActivationBackup "%~2"" & set "KNOWN=1" & shift))
+if /i "%~1"=="--course-preset" (if "%~2"=="" (echo [错误] --course-preset 需要 cpp/java/python/web & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -CoursePreset %~2" & set "KNOWN=1" & shift))
+if /i "%~1"=="-CoursePreset" (if "%~2"=="" (echo [错误] -CoursePreset 需要 cpp/java/python/web & exit /b 2) else (set "PS_ARGS=%PS_ARGS% -CoursePreset %~2" & set "KNOWN=1" & shift))
 if not defined KNOWN (echo [错误] 未知参数: %~1 & echo 请查看 README.md & exit /b 2)
 shift
 goto parse_args
@@ -129,7 +131,7 @@ set "LABBOOST_ARG_FILE=%TEMP%\labboost_args_%RANDOM%%RANDOM%.txt"
 if defined PS_ARGS (>> "%LABBOOST_ARG_FILE%" echo %PS_ARGS%) else (>> "%LABBOOST_ARG_FILE%" echo LABBOOST_NO_ARGS)
 set "LABBOOST_BAT=%~f0"
 echo 正在请求管理员权限...
-"%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN, $env:LABBOOST_ARG_FILE) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
+"%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN, ('"' + $env:LABBOOST_ARG_FILE + '"')) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
 set "ELEVATED_RC=%errorlevel%"
 del /q "%LABBOOST_ARG_FILE%" >nul 2>&1
 rem 1223 = 用户取消 UAC；其余任何退出码（含 1/2）都原样返回，绝不重跑流水线。

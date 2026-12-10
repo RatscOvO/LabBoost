@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.4.0
+
+残留修复 + 课程预设 + 交作业打包 + 对比卡片/UI 升级（静态验证通过，未在 Windows 实机验证）：
+
+- UAC 提权参数文件路径显式加引号，用户名含空格不再截断；bat 白名单确认含 --allow-continue-without-backup/--include-system-temp（v4.3.1 已有，Gemini 误报），新增 --course-preset。
+- dev_uv/dev_openjdk21/dev_maven 哈希保持为空不编造，config 新增 componentChecksumModes 标注 official-dynamic，继续官方 .sha256/Adoptium/Apache .sha512 动态校验，取不到 fail-closed。
+- [[WARN] 双括号修复；Release ZIP 排除 .github/.gitignore/tests。
+- 课程预设 -CoursePreset cpp/java/python/web + 开发菜单 6-9，清单确认后复用现有组件。
+- 下机交作业打包器（工具箱 [13]）：记住学号姓名、排除构建目录、桌面 ZIP、U 盘同步。
+- 运行前后对比摘要（终端+HTML）、流水线进度条、Banner/菜单边框对齐与快捷键高亮、汇总回滚/重试命令、HTML 筛选+复制按钮。
+
 ## 4.3.1
 
 二阶段审查修复 + UI 改造（静态验证通过，未在 Windows 实机验证）：

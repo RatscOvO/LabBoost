@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost Core Module v4.3 - 核心工具函数、极客UI渲染、日志、可靠下载与缓存管理
+# LabBoost Core Module v4.4 UI - 核心工具函数、极客UI渲染、日志、可靠下载与缓存管理
 # 兼容 Windows PowerShell 5.1 & PowerShell 7+
 # ==============================================================================
 
@@ -31,6 +31,12 @@ $script:LabStats = [ordered]@{
     ReportFiles           = @()
     NetworkComparison     = $null
     LastDownloadErrors    = @{}
+    # v4.4 运行前后对比：主脚本运行前把 Get-LabRunSnapshot -Phase Before 存入
+    # BeforeSnapshot；AfterSnapshot 由 Show-LabSummary/诊断报告自动采集刷新。
+    BeforeSnapshot        = $null
+    AfterSnapshot         = $null
+    BackupDir             = ""
+    RetryCommand          = '.\LabBoost.ps1 -RetryCenter'
 }
 
 # 启用 TLS 1.2 / 1.3，避免 Win10 老版 PowerShell 5.1 请求 HTTPS 报 SSL/TLS 错误
@@ -80,11 +86,145 @@ function Write-LabBadge {
         Write-Host $Message -ForegroundColor Gray
     }
 }
+# --- v4.4 UI：固定内宽 62（不含边框与两侧空格），超长截断，右边框始终闭合对齐。
+$script:LabBoxInnerWidth = 62
+# 配色：冰蓝（快捷键/强调）/ 柔白（选项）/ 冷灰（说明）/ 深冷灰（边框）。
+$script:LabAnsiIceBlue = "125;211;252"
+$script:LabAnsiSoftWhite = "226;232;240"
+$script:LabAnsiColdGray = "148;163;184"
+$script:LabAnsiBorder = "71;85;105"
+
+function Get-LabDisplayWidth {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return 0 }
+    $w = 0
+    foreach ($ch in $Text.ToCharArray()) {
+        if ([int]$ch -gt 0x7F) { $w += 2 } else { $w += 1 }
+    }
+    return $w
+}
+
+function Format-DisplayPadRight {
+    # 按显示宽度（非 ASCII 按 2 列）右补空格到 TargetWidth；超长截断并以 ... 收尾，
+    # 保证返回值显示宽度恒等于 TargetWidth（TargetWidth<=0 时原样返回）。
+    param(
+        [string]$Text,
+        [int]$TargetWidth
+    )
+    if ($null -eq $Text) { $Text = "" }
+    if ($TargetWidth -le 0) { return $Text }
+    $w = Get-LabDisplayWidth $Text
+    if ($w -le $TargetWidth) { return $Text + (" " * ($TargetWidth - $w)) }
+    $ellipsis = if ($TargetWidth -ge 6) { "..." } else { "" }
+    $limit = $TargetWidth - $ellipsis.Length
+    $sb = New-Object System.Text.StringBuilder
+    $used = 0
+    foreach ($ch in $Text.ToCharArray()) {
+        $cw = if ([int]$ch -gt 0x7F) { 2 } else { 1 }
+        if (($used + $cw) -gt $limit) { break }
+        [void]$sb.Append($ch)
+        $used += $cw
+    }
+    $result = $sb.ToString() + $ellipsis
+    $pad = $TargetWidth - (Get-LabDisplayWidth $result)
+    if ($pad -gt 0) { $result += (" " * $pad) }
+    return $result
+}
+
+function Write-LabColorText {
+    # VT 可用时输出 24-bit ANSI，否则回退 ConsoleColor；不使用 Emoji。
+    param(
+        [string]$Text,
+        [string]$AnsiColor = "148;163;184",
+        [string]$FallbackColor = "Gray",
+        [switch]$NoNewline
+    )
+    if ($null -eq $Text) { $Text = "" }
+    if (Enable-LabVirtualTerminal) {
+        $esc = [char]27
+        Write-Host ("$esc[38;2;${AnsiColor}m$Text$esc[0m") -NoNewline:$NoNewline
+    } else {
+        Write-Host $Text -ForegroundColor $FallbackColor -NoNewline:$NoNewline
+    }
+}
+
+function Write-LabMenuLine {
+    # 渲染一行菜单：[1]/[G] 等快捷键冰蓝高亮，选项柔白，括号说明/无快捷键行冷灰。
+    # 先按内宽截断/补齐纯文本再上色，ANSI 码不影响对齐；-NoBorder 时不画左右边框。
+    param(
+        [Alias("Text")][string]$Line = "",
+        [int]$InnerWidth = 62,
+        [switch]$NoBorder
+    )
+    if ($InnerWidth -le 0) { $InnerWidth = $script:LabBoxInnerWidth }
+    $plain = Format-DisplayPadRight ([string]$Line) $InnerWidth
+    if (-not $NoBorder) {
+        Write-LabColorText -Text "  │ " -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray" -NoNewline
+    } else {
+        Write-Host "  " -NoNewline
+    }
+    $parts = [regex]::Split($plain, '(\[[^\]\s]{1,3}\])')
+    $seenKey = $false
+    foreach ($part in $parts) {
+        if ($part.Length -eq 0) { continue }
+        if ($part -match '^\[[^\]\s]{1,3}\]$') {
+            $seenKey = $true
+            Write-LabColorText -Text $part -AnsiColor $script:LabAnsiIceBlue -FallbackColor "Cyan" -NoNewline
+        } elseif (-not $seenKey) {
+            Write-LabColorText -Text $part -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray" -NoNewline
+        } else {
+            # 选项文本柔白；全角/半角括号起的说明与尾随空格冷灰。
+            $m = [regex]::Match($part, '^(\s*)([^(（]*?)([（(].*)?$')
+            if ($m.Success) {
+                if ($m.Groups[1].Value) {
+                    Write-LabColorText -Text $m.Groups[1].Value -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray" -NoNewline
+                }
+                if ($m.Groups[2].Value) {
+                    Write-LabColorText -Text $m.Groups[2].Value -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White" -NoNewline
+                }
+                if ($m.Groups[3].Value) {
+                    Write-LabColorText -Text $m.Groups[3].Value -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray" -NoNewline
+                }
+            } else {
+                Write-LabColorText -Text $part -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White" -NoNewline
+            }
+        }
+    }
+    if (-not $NoBorder) {
+        Write-LabColorText -Text " │" -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray" -NoNewline
+    }
+    Write-Host ""
+}
+
+function Write-LabBoxLine {
+    # 边框内单色一行（Banner 等非菜单行）：截断/补齐到内宽后闭合右边框。
+    param(
+        [string]$Text = "",
+        [string]$AnsiColor = "148;163;184",
+        [string]$FallbackColor = "Gray",
+        [int]$InnerWidth = 62
+    )
+    if ($InnerWidth -le 0) { $InnerWidth = $script:LabBoxInnerWidth }
+    Write-LabColorText -Text "  │ " -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray" -NoNewline
+    Write-LabColorText -Text (Format-DisplayPadRight ([string]$Text) $InnerWidth) -AnsiColor $AnsiColor -FallbackColor $FallbackColor -NoNewline
+    Write-LabColorText -Text " │" -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
+}
+
 function Write-LabSectionBox {
-    param([string]$Title, [string[]]$Lines)
-    Write-Host ("  ┌─ " + $Title) -ForegroundColor DarkGray
-    foreach ($line in $Lines) { Write-Host ("  │ " + $line) -ForegroundColor Gray }
-    Write-Host "  └─" -ForegroundColor DarkGray
+    param([string]$Title, [string[]]$Lines, [int]$InnerWidth = 62)
+    if ($InnerWidth -le 0) { $InnerWidth = $script:LabBoxInnerWidth }
+    $frameWidth = $InnerWidth + 2
+    $safeTitle = (Format-DisplayPadRight ([string]$Title) ([math]::Max(1, $InnerWidth - 4))).TrimEnd()
+    $head = "─ " + $safeTitle + " "
+    # 制表符实际占 1 列，而 Get-LabDisplayWidth 按 2 列计，故 +1 修正右边框对齐。
+    $fill = [math]::Max(0, $frameWidth - (Get-LabDisplayWidth $head) + 1)
+    Write-LabColorText -Text "  ┌─ " -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray" -NoNewline
+    Write-LabColorText -Text $safeTitle -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White" -NoNewline
+    Write-LabColorText -Text (" " + ("─" * $fill) + "┐") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
+    foreach ($line in @($Lines)) {
+        Write-LabMenuLine -Line ([string]$line) -InnerWidth $InnerWidth
+    }
+    Write-LabColorText -Text ("  └" + ("─" * $frameWidth) + "┘") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
 }
 function Get-LabItemsUnderRoot {
     # 非穿透遍历：手动栈枚举，绝不进入重解析点（Junction/Symlink）目录。
@@ -195,25 +335,185 @@ function Show-LabBanner {
     if ($CacheDir -and (Test-Path $CacheDir)) {
         $cacheCount = @(Get-ChildItem -Path $CacheDir -File -ErrorAction SilentlyContinue).Count
     }
-    Write-Host "  ┌──────────────────────────────────────────────────────────────┐" -ForegroundColor DarkGray
-    Write-Host ("  │ LabBoost v$Version | $osName (Build $osBuild) | 权限: $adminText | 缓存: $cacheCount 个") -ForegroundColor Gray
-    Write-Host "  │ 机房可靠性 / 系统修复 / 安全优化（首次使用建议先 -DryRun）" -ForegroundColor DarkGray
-    Write-Host "  └──────────────────────────────────────────────────────────────┘" -ForegroundColor DarkGray
+    $frameWidth = $script:LabBoxInnerWidth + 2
+    Write-LabColorText -Text ("  ┌" + ("─" * $frameWidth) + "┐") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
+    Write-LabBoxLine -Text "LabBoost v$Version | $osName ($osBuild) | $adminText | 缓存 $cacheCount 个" -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White"
+    Write-LabBoxLine -Text "机房可靠性 / 系统修复 / 安全优化（首次使用建议先 -DryRun）" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray"
+    Write-LabColorText -Text ("  └" + ("─" * $frameWidth) + "┘") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
 }
 
-function Format-DisplayPadRight {
+function Write-LabProgressBar {
+    # 单行进度：  [ 4/16 ] ████░░░░░░░░░░░░  25% 名称（已完成冰蓝，未完成冷灰）
     param(
-        [string]$Text,
-        [int]$TargetWidth
+        [int]$Current = 0,
+        [int]$Total = 0,
+        [string]$Name = "",
+        [int]$BarWidth = 16
     )
-    if ($null -eq $Text) { $Text = "" }
-    $w = 0
-    foreach ($ch in $Text.ToCharArray()) {
-        if ([int]$ch -gt 0x7F) { $w += 2 } else { $w += 1 }
+    if ($Total -lt 1) { $Total = 1 }
+    if ($Current -lt 0) { $Current = 0 }
+    if ($Current -gt $Total) { $Current = $Total }
+    if ($BarWidth -lt 4) { $BarWidth = 4 }
+    $pct = [int][math]::Round(100.0 * $Current / $Total)
+    $filled = [int][math]::Round($BarWidth * $Current / $Total)
+    if ($filled -lt 0) { $filled = 0 }
+    if ($filled -gt $BarWidth) { $filled = $BarWidth }
+    $counter = "[ {0}/{1} ]" -f $Current, $Total
+    $safeName = (Format-DisplayPadRight ([string]$Name) 40).TrimEnd()
+    Write-LabColorText -Text "  $counter " -AnsiColor $script:LabAnsiIceBlue -FallbackColor "Cyan" -NoNewline
+    if ($filled -gt 0) {
+        Write-LabColorText -Text ("█" * $filled) -AnsiColor $script:LabAnsiIceBlue -FallbackColor "Cyan" -NoNewline
     }
-    $pad = $TargetWidth - $w
-    if ($pad -gt 0) { return $Text + (" " * $pad) }
-    return $Text
+    if ($filled -lt $BarWidth) {
+        Write-LabColorText -Text ("░" * ($BarWidth - $filled)) -AnsiColor $script:LabAnsiColdGray -FallbackColor "DarkGray" -NoNewline
+    }
+    Write-LabColorText -Text (" {0,3}%" -f $pct) -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White" -NoNewline
+    if ($safeName) {
+        Write-LabColorText -Text " $safeName" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray" -NoNewline
+    }
+    Write-Host ""
+}
+
+function Get-LabRunSnapshot {
+    # 采集运行前/后快照。磁盘可用取系统盘实时值；已清理MB/DNS延迟/已装组件数/
+    # 修复异常数取现有 LabStats 字段尽力填充，未测到的 DNS 延迟为 -1。
+    # FixedCount = OptimizationsDone + ComfortTweaksDone（已记录的优化/修复项数）。
+    param([ValidateSet("Before", "After", "Current")][string]$Phase = "Current")
+    $driveRoot = "C:\"
+    if ($env:SystemDrive -match '^[A-Za-z]:$') { $driveRoot = $env:SystemDrive + "\" }
+    $diskFreeGB = -1
+    try {
+        $drive = New-Object System.IO.DriveInfo($driveRoot)
+        if ($drive.IsReady) { $diskFreeGB = [math]::Round($drive.AvailableFreeSpace / 1GB, 2) }
+    } catch {}
+    $dnsBefore = -1
+    $dnsAfter = -1
+    try { $dnsBefore = [int]$script:LabStats.DnsLatencyBefore } catch {}
+    try { $dnsAfter = [int]$script:LabStats.DnsLatencyAfter } catch {}
+    if (($dnsBefore -lt 0 -or $dnsAfter -lt 0) -and $script:LabStats.NetworkComparison) {
+        try {
+            if ($dnsBefore -lt 0) { $dnsBefore = [int]$script:LabStats.NetworkComparison.DnsLatencyBefore }
+            if ($dnsAfter -lt 0) { $dnsAfter = [int]$script:LabStats.NetworkComparison.DnsLatencyAfter }
+        } catch {}
+    }
+    $dnsLatency = -1
+    if ($Phase -eq "Before") {
+        $dnsLatency = if ($dnsBefore -ge 0) { $dnsBefore } else { $dnsAfter }
+    } else {
+        $dnsLatency = if ($dnsAfter -ge 0) { $dnsAfter } else { $dnsBefore }
+    }
+    $countOf = {
+        param($List)
+        if ($null -eq $List) { return 0 }
+        try { return [int]$List.Count } catch { return @($List).Count }
+    }
+    $optCount = & $countOf $script:LabStats.OptimizationsDone
+    $comfortCount = & $countOf $script:LabStats.ComfortTweaksDone
+    return [PSCustomObject]@{
+        Phase                = $Phase
+        Time                 = Get-Date
+        TimeText             = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+        DiskDrive            = $driveRoot
+        DiskFreeGB           = $diskFreeGB
+        DiskFreedMB          = [math]::Round([double]$script:LabStats.DiskFreedMB, 1)
+        DnsLatencyMs         = $dnsLatency
+        DnsLatencyBeforeMs   = $dnsBefore
+        DnsLatencyAfterMs    = $dnsAfter
+        InstalledCount       = (& $countOf $script:LabStats.InstalledItems)
+        SkippedCount         = (& $countOf $script:LabStats.SkippedItems)
+        FailedCount          = (& $countOf $script:LabStats.FailedItems)
+        FixedCount           = ($optCount + $comfortCount)
+        OptimizationsCount   = $optCount
+        ComfortCount         = $comfortCount
+        BloatwarePurgedCount = [int]$script:LabStats.BloatwarePurgedCount
+        ResidualCount        = [int]$script:LabStats.BloatwareResidualCount
+        CacheHits            = [int]$script:LabStats.CacheHits
+        DownloadsDone        = [int]$script:LabStats.DownloadsDone
+    }
+}
+
+function Get-LabComparisonRows {
+    # 生成对比行（Label/Before/After/Delta 均为文本），供控制台卡片与 HTML 报告共用。
+    param($Before = $null, $After = $null)
+    if (-not $After) { $After = Get-LabRunSnapshot -Phase "After" }
+    $fmtGB = { param($v) if ($null -eq $v -or [double]$v -lt 0) { "未采集" } else { "{0} GB" -f [math]::Round([double]$v, 2) } }
+    $fmtMs = { param($v) if ($null -eq $v -or [int]$v -lt 0) { "未测" } else { "{0} ms" -f [int]$v } }
+    $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $diskDelta = "-"
+    if ($Before -and $Before.DiskFreeGB -ge 0 -and $After.DiskFreeGB -ge 0) {
+        $diffMB = [math]::Round(($After.DiskFreeGB - $Before.DiskFreeGB) * 1024, 0)
+        $diskDelta = if ($diffMB -ge 0) { "+$diffMB MB" } else { "$diffMB MB" }
+    }
+    $rows.Add([PSCustomObject]@{
+        Label = "系统盘可用"
+        Before = if ($Before) { & $fmtGB $Before.DiskFreeGB } else { "未采集" }
+        After = & $fmtGB $After.DiskFreeGB
+        Delta = $diskDelta
+    })
+    $cleanedMB = if ($Before) { [math]::Round($After.DiskFreedMB - $Before.DiskFreedMB, 1) } else { [math]::Round($After.DiskFreedMB, 1) }
+    $rows.Add([PSCustomObject]@{
+        Label = "本次已清理"
+        Before = if ($Before) { "{0} MB" -f $Before.DiskFreedMB } else { "未采集" }
+        After = "{0} MB" -f $After.DiskFreedMB
+        Delta = "+$cleanedMB MB"
+    })
+    $dnsDelta = "-"
+    if ($Before -and $Before.DnsLatencyMs -ge 0 -and $After.DnsLatencyMs -ge 0) {
+        $diffMs = [int]$After.DnsLatencyMs - [int]$Before.DnsLatencyMs
+        $dnsDelta = if ($diffMs -le 0) { "$diffMs ms" } else { "+$diffMs ms" }
+    }
+    $rows.Add([PSCustomObject]@{
+        Label = "DNS 延迟"
+        Before = if ($Before) { & $fmtMs $Before.DnsLatencyMs } else { "未采集" }
+        After = & $fmtMs $After.DnsLatencyMs
+        Delta = $dnsDelta
+    })
+    $installedDelta = if ($Before) { "+$($After.InstalledCount - $Before.InstalledCount)" } else { "$($After.InstalledCount)" }
+    $rows.Add([PSCustomObject]@{
+        Label = "已装组件"
+        Before = if ($Before) { "$($Before.InstalledCount) 项" } else { "未采集" }
+        After = "$($After.InstalledCount) 项"
+        Delta = $installedDelta
+    })
+    $fixedDelta = if ($Before) { "+$($After.FixedCount - $Before.FixedCount)" } else { "$($After.FixedCount)" }
+    $rows.Add([PSCustomObject]@{
+        Label = "优化/修复记录"
+        Before = if ($Before) { "$($Before.FixedCount) 项" } else { "未采集" }
+        After = "$($After.FixedCount) 项"
+        Delta = $fixedDelta
+    })
+    $rows.Add([PSCustomObject]@{
+        Label = "流氓清理/残留"
+        Before = if ($Before) { "清理 $($Before.BloatwarePurgedCount) / 残留 $($Before.ResidualCount)" } else { "未采集" }
+        After = "清理 $($After.BloatwarePurgedCount) / 残留 $($After.ResidualCount)"
+        Delta = "-"
+    })
+    return @($rows)
+}
+
+function Show-LabComparisonCard {
+    # 打印运行前后对比卡片；未传 -After 时现场采集并写入 LabStats.AfterSnapshot。
+    param($Before = $null, $After = $null)
+    if (-not $Before) { $Before = $script:LabStats.BeforeSnapshot }
+    if (-not $After) {
+        $After = Get-LabRunSnapshot -Phase "After"
+        $script:LabStats.AfterSnapshot = $After
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($row in @(Get-LabComparisonRows -Before $Before -After $After)) {
+        $lines.Add((Format-DisplayPadRight $row.Label 16) + $row.Before + " -> " + $row.After + "  (" + $row.Delta + ")")
+    }
+    if (-not $Before) {
+        $lines.Add("注：未采集运行前快照，磁盘/DNS 仅显示运行后值")
+    }
+    Write-LabSectionBox -Title "运行前后对比" -Lines @($lines)
+    if ($script:LabLogFile) {
+        try {
+            foreach ($line in $lines) {
+                [System.IO.File]::AppendAllText($script:LabLogFile, "  [对比] $line`r`n", (New-Object System.Text.UTF8Encoding($false)))
+            }
+        } catch {}
+    }
 }
 
 function Test-IsAdministrator {
@@ -319,7 +619,7 @@ function Test-HttpEndpointLatency {
         $req.Timeout = $TimeoutMs
         $req.ReadWriteTimeout = $TimeoutMs
         $req.AllowAutoRedirect = $true
-        $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3"
+        $req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4"
         $resp = $req.GetResponse()
         $code = [int]$resp.StatusCode
         $resp.Close()
@@ -635,7 +935,7 @@ function Invoke-LabDownload {
                         "--continue=true", "--auto-file-renaming=false", "--allow-overwrite=true",
                         "--connect-timeout=15", "--timeout=60", "--max-tries=2",
                         "--summary-interval=0", "--console-log-level=warn",
-                        "--user-agent=LabBoost/4.3",
+                        "--user-agent=LabBoost/4.4",
                         "-d", $ariaDir, "-o", $ariaOutName
                     )
                     if ($proxy -and $proxy.Enabled) { $ariaArgs += @("--all-proxy=$($proxy.Url)") }
@@ -661,7 +961,7 @@ function Invoke-LabDownload {
                         "--speed-limit", "10240", "--speed-time", "30",
                         "--retry", "2", "--retry-delay", "2", "--retry-all-errors",
                         "-C", "-",
-                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3",
+                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4",
                         "-sS", "-w", "`nLABBOOST_HTTP:%{http_code}|%{content_type}|%{size_download}|%{url_effective}",
                         "-o", $tempFile
                     )
@@ -692,7 +992,7 @@ function Invoke-LabDownload {
                 } elseif (-not $downloaded) {
                     $wc = New-Object System.Net.WebClient
                     try {
-                        $wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3")
+                        $wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4")
                         if ($proxy -and $proxy.Enabled) {
                             $wc.Proxy = New-Object System.Net.WebProxy($proxy.Url)
                         }
@@ -747,7 +1047,7 @@ function Get-HttpJson {
         [int]$TimeoutSec = 10
     )
     try {
-        return Invoke-RestMethod -Uri $Url -TimeoutSec $TimeoutSec -Headers @{ "User-Agent" = "LabBoost/4.3" } -ErrorAction Stop
+        return Invoke-RestMethod -Uri $Url -TimeoutSec $TimeoutSec -Headers @{ "User-Agent" = "LabBoost/4.4" } -ErrorAction Stop
     } catch {
         Write-LabLog "HTTP JSON 请求失败 $Url：$($_.Exception.Message)" "DEBUG"
         return $null
@@ -760,7 +1060,7 @@ function Get-HttpText {
         [int]$TimeoutSec = 10
     )
     try {
-        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec $TimeoutSec -UseBasicParsing -Headers @{ "User-Agent" = "LabBoost/4.3" } -ErrorAction Stop
+        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec $TimeoutSec -UseBasicParsing -Headers @{ "User-Agent" = "LabBoost/4.4" } -ErrorAction Stop
         return $resp.Content
     } catch {
         Write-LabLog "HTTP 文本请求失败 $Url：$($_.Exception.Message)" "DEBUG"
@@ -844,6 +1144,37 @@ function Show-LabSummary {
 
     foreach ($line in $summaryLines) {
         Write-Host $line
+        if ($script:LabLogFile) {
+            try {
+                [System.IO.File]::AppendAllText($script:LabLogFile, $line + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
+        }
+    }
+
+    # v4.4：末尾打印运行前后对比卡片 + 回滚/重试命令（同时写入日志）。
+    Write-Host ""
+    Show-LabComparisonCard
+    $commandLines = [System.Collections.Generic.List[string]]::new()
+    $backupDir = ""
+    try { $backupDir = [string]$script:LabStats.BackupDir } catch {}
+    if ([string]::IsNullOrWhiteSpace($backupDir)) {
+        try { $backupDir = [string]$script:LabBackupDirectory } catch {}
+    }
+    if (-not [string]::IsNullOrWhiteSpace($backupDir) -and (Test-Path -LiteralPath $backupDir -PathType Container)) {
+        $commandLines.Add("  回滚命令: .\LabBoost.ps1 -RestoreBackup `"$backupDir`"")
+    }
+    $retryCommand = ""
+    try { $retryCommand = [string]$script:LabStats.RetryCommand } catch {}
+    if ([string]::IsNullOrWhiteSpace($retryCommand)) { $retryCommand = '.\LabBoost.ps1 -RetryCenter' }
+    $commandLines.Add("  重试命令: $retryCommand")
+    foreach ($line in $commandLines) {
+        $sep = $line.IndexOf(": ")
+        if ($sep -gt 0) {
+            Write-LabColorText -Text $line.Substring(0, $sep + 2) -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray" -NoNewline
+            Write-LabColorText -Text $line.Substring($sep + 2) -AnsiColor $script:LabAnsiIceBlue -FallbackColor "Cyan"
+        } else {
+            Write-Host $line
+        }
         if ($script:LabLogFile) {
             try {
                 [System.IO.File]::AppendAllText($script:LabLogFile, $line + "`r`n", (New-Object System.Text.UTF8Encoding($false)))

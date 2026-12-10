@@ -215,6 +215,275 @@ function Invoke-FastProjectBackup {
     }
 }
 
+function Invoke-LabHomeworkPackager {
+    param(
+        [string]$SourceDir = "",
+        [string]$OutputDir = ""
+    )
+
+    Write-LabLog "下机交作业打包器（排除依赖/构建目录，按 学号-姓名-实验名_日期 打包到桌面）" "STEP"
+
+    # 1. 交互选择项目目录并校验
+    if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        $SourceDir = Read-Host "   请拖入或粘贴要交作业的项目文件夹路径（直接回车取消）"
+        if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+            Write-LabLog "已取消作业打包" "INFO"
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Skipped" -Reason "用户取消，未选择项目目录")
+            return $null
+        }
+    }
+    $SourceDir = $SourceDir.Trim().Trim('"')
+    if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
+        Write-LabLog "项目目录不存在或不是文件夹: $SourceDir" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "项目目录不存在或不是文件夹：$SourceDir")
+        return $null
+    }
+    $rootFull = [System.IO.Path]::GetFullPath($SourceDir)
+    $rootPrefix = if ($rootFull.EndsWith("\")) { $rootFull } else { $rootFull + "\" }
+    $projLeaf = Split-Path $rootFull.TrimEnd("\") -Leaf
+    if ([string]::IsNullOrWhiteSpace($projLeaf)) { $projLeaf = "作业" }
+
+    # 2. 学号/姓名/实验名：读取上次保存值预填，直接回车沿用
+    $homeworkDir = if ([string]::IsNullOrWhiteSpace($env:APPDATA)) { "" } else { Join-Path $env:APPDATA "LabBoost" }
+    $homeworkFile = if ($homeworkDir) { Join-Path $homeworkDir "homework.json" } else { "" }
+    $saved = $null
+    if ($homeworkFile -and (Test-Path -LiteralPath $homeworkFile -PathType Leaf)) {
+        try {
+            $saved = Get-Content -LiteralPath $homeworkFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            Write-LabLog "上次作业信息读取失败（$homeworkFile），将重新输入: $($_.Exception.Message)" "WARN"
+            $saved = $null
+        }
+    }
+    $fields = @(
+        @{ Key = "StudentId";  Label = "学号";   Required = $true;  Fallback = "" },
+        @{ Key = "Name";       Label = "姓名";   Required = $true;  Fallback = "" },
+        @{ Key = "Experiment"; Label = "实验名"; Required = $false; Fallback = $projLeaf }
+    )
+    $info = @{}
+    foreach ($f in $fields) {
+        $last = ""
+        if ($saved -and $saved.PSObject.Properties[$f.Key]) { $last = [string]$saved.($f.Key) }
+        $prompt = if (-not [string]::IsNullOrWhiteSpace($last)) {
+            "   请输入$($f.Label)（上次: $last，直接回车沿用）"
+        } elseif ($f.Fallback) {
+            "   请输入$($f.Label)（直接回车使用项目文件夹名: $($f.Fallback)）"
+        } else {
+            "   请输入$($f.Label)"
+        }
+        $entered = Read-Host $prompt
+        $value = if ([string]::IsNullOrWhiteSpace($entered)) {
+            if (-not [string]::IsNullOrWhiteSpace($last)) { $last.Trim() } else { $f.Fallback }
+        } else { $entered.Trim() }
+        if ($f.Required -and [string]::IsNullOrWhiteSpace($value)) {
+            Write-LabLog "$($f.Label)不能为空，已取消作业打包" "ERROR"
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "$($f.Label)为空，未打包")
+            return $null
+        }
+        $info[$f.Key] = $value
+    }
+
+    # 记住本次输入，下次预填（保存失败不阻断打包）
+    if ($homeworkFile) {
+        try {
+            if (-not (Test-Path -LiteralPath $homeworkDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $homeworkDir -Force -ErrorAction Stop | Out-Null
+            }
+            $json = [ordered]@{
+                StudentId  = $info.StudentId
+                Name       = $info.Name
+                Experiment = $info.Experiment
+            } | ConvertTo-Json
+            [System.IO.File]::WriteAllText($homeworkFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            Write-LabLog "保存作业信息到 $homeworkFile 失败，下次需重新输入: $($_.Exception.Message)" "WARN"
+        }
+    }
+
+    # 3. 文件名清洗与同名加序号（绝不覆盖已有作业包）
+    $cleanNamePart = {
+        param([string]$Part)
+        $invalid = [System.IO.Path]::GetInvalidFileNameChars()
+        $chars = foreach ($c in $Part.ToCharArray()) {
+            if ($invalid -contains $c) { "_" } else { $c }
+        }
+        return (-join $chars).Trim().TrimEnd(".", " ")
+    }
+    $idPart = & $cleanNamePart $info.StudentId
+    $namePart = & $cleanNamePart $info.Name
+    $expPart = & $cleanNamePart $info.Experiment
+    if ([string]::IsNullOrWhiteSpace($idPart) -or [string]::IsNullOrWhiteSpace($namePart)) {
+        Write-LabLog "学号/姓名清洗后为空（可能全是非法字符），已取消作业打包" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "学号/姓名含非法字符，清洗后为空")
+        return $null
+    }
+    if ([string]::IsNullOrWhiteSpace($expPart)) { $expPart = & $cleanNamePart $projLeaf }
+    if ([string]::IsNullOrWhiteSpace($expPart)) { $expPart = "作业" }
+    $baseName = "{0}-{1}-{2}_{3}" -f $idPart, $namePart, $expPart, (Get-Date -Format "yyyyMMdd")
+
+    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+        $OutputDir = [Environment]::GetFolderPath("Desktop")
+    }
+    if ([string]::IsNullOrWhiteSpace($OutputDir) -or -not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
+        Write-LabLog "桌面目录不存在，无法输出作业包: $OutputDir" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "桌面目录不存在：$OutputDir")
+        return $null
+    }
+    $getUniqueZipPath = {
+        param([string]$Dir, [string]$Base)
+        $candidate = Join-Path $Dir "$Base.zip"
+        $n = 2
+        while (Test-Path -LiteralPath $candidate) {
+            $candidate = Join-Path $Dir ("{0}_{1}.zip" -f $Base, $n)
+            $n++
+        }
+        return $candidate
+    }
+    $zipPath = & $getUniqueZipPath $OutputDir $baseName
+
+    # 4. 枚举文件：复用非穿透重解析点的遍历，任意层级排除依赖/构建目录
+    $excludeDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ex in @(".git", "node_modules", "bin", "obj", "build", "dist", "__pycache__", ".venv", ".vs")) {
+        [void]$excludeDirs.Add($ex)
+    }
+    $toPack = [System.Collections.Generic.List[object]]::new()
+    $excludedCount = 0
+    foreach ($file in @(Get-LabItemsUnderRoot -Root $rootFull -FilesOnly)) {
+        if (-not $file.FullName.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $relative = $file.FullName.Substring($rootPrefix.Length)
+        $segments = $relative -split "\\"
+        $excluded = $false
+        # 只看目录段（最后一段是文件名本身），项目根目录名不参与排除
+        for ($i = 0; $i -lt ($segments.Count - 1); $i++) {
+            if ($excludeDirs.Contains($segments[$i])) { $excluded = $true; break }
+        }
+        if ($excluded) { $excludedCount++ } else { $toPack.Add(@{ File = $file; Relative = $relative }) }
+    }
+    if ($toPack.Count -eq 0) {
+        Write-LabLog "项目目录中没有可打包文件（排除依赖/构建目录后为空）: $rootFull" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "排除 .git/node_modules/bin/obj/build/dist/__pycache__/.venv/.vs 后无可打包文件：$rootFull")
+        return $null
+    }
+
+    # 5. System.IO.Compression 逐文件写入，条目为相对路径（正斜杠）
+    Write-LabLog "正在打包 $($toPack.Count) 个文件（已排除 $excludedCount 个依赖/构建文件）-> $zipPath" "INFO"
+    $addedCount = 0
+    $failedFiles = [System.Collections.Generic.List[string]]::new()
+    $zipStream = $null
+    $archive = $null
+    try {
+        Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+        $zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::CreateNew)
+        $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false, [System.Text.Encoding]::UTF8)
+        foreach ($item in $toPack) {
+            $entryName = $item.Relative.Replace("\", "/")
+            try {
+                $entry = $archive.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+                try { $entry.LastWriteTime = [System.DateTimeOffset]$item.File.LastWriteTime } catch {}
+                $inStream = [System.IO.File]::OpenRead($item.File.FullName)
+                try {
+                    $entryStream = $entry.Open()
+                    try { $inStream.CopyTo($entryStream) } finally { $entryStream.Dispose() }
+                } finally { $inStream.Dispose() }
+                $addedCount++
+            } catch {
+                $failedFiles.Add("$($item.Relative)（$($_.Exception.Message)）")
+            }
+        }
+    } catch {
+        Write-LabLog "作业打包失败: $($_.Exception.Message)" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "创建 ZIP 失败：$($_.Exception.Message)")
+        $addedCount = -1
+    } finally {
+        if ($archive) { $archive.Dispose() }
+        if ($zipStream) { $zipStream.Dispose() }
+    }
+    if ($addedCount -le 0) {
+        if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }
+        if ($addedCount -eq 0) {
+            Write-LabLog "全部文件均打包失败（可能被占用/无权限），未生成作业包。首个失败: $($failedFiles | Select-Object -First 1)" "ERROR"
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "全部 $($failedFiles.Count) 个文件打包失败，首个：$($failedFiles | Select-Object -First 1)")
+        }
+        return $null
+    }
+
+    # 复查条目数与文件大小
+    try {
+        $checkStream = [System.IO.File]::OpenRead($zipPath)
+        try {
+            $checkArchive = New-Object System.IO.Compression.ZipArchive($checkStream, [System.IO.Compression.ZipArchiveMode]::Read)
+            try { $entryCount = $checkArchive.Entries.Count } finally { $checkArchive.Dispose() }
+        } finally { $checkStream.Dispose() }
+        if ($entryCount -ne $addedCount) { throw "ZIP 条目数 $entryCount 与成功打包文件数 $addedCount 不一致" }
+    } catch {
+        Write-LabLog "作业包复查失败，请勿直接提交该文件: $($_.Exception.Message)" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "ZIP 复查失败：$zipPath；$($_.Exception.Message)")
+        return $null
+    }
+
+    $sizeKB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
+    if ($failedFiles.Count -gt 0) {
+        Write-LabLog "作业包已生成但有 $($failedFiles.Count) 个文件失败（可能被占用），请检查后重打: $($failedFiles -join '；')" "WARN"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Partial" -Reason "$zipPath，共 $addedCount 个文件（${sizeKB} KB），排除 $excludedCount 个；失败 $($failedFiles.Count) 个：$($failedFiles -join '；')")
+    } else {
+        Write-LabLog "作业打包成功！共 $addedCount 个文件（${sizeKB} KB），已排除 $excludedCount 个依赖/构建文件" "OK"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Success" -Reason "$zipPath，共 $addedCount 个文件（${sizeKB} KB），排除 $excludedCount 个依赖/构建文件")
+    }
+    Write-LabLog "作业包路径: $zipPath" "OK"
+
+    # 6. 检测可移动盘，询问一键同步复制（同名加序号，不覆盖 U 盘已有文件）
+    $usbDisks = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" -ErrorAction SilentlyContinue |
+        Where-Object { $_.DeviceID -match '^[A-Za-z]:$' -and (Test-Path -LiteralPath ($_.DeviceID + "\")) })
+    if ($usbDisks.Count -eq 0) {
+        Write-LabLog "未检测到可移动 U 盘，作业包仅保存在桌面" "INFO"
+        return $zipPath
+    }
+    Write-Host ""
+    Write-Host "  检测到以下可移动 U 盘：" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $usbDisks.Count; $i++) {
+        $lbl = if ([string]::IsNullOrWhiteSpace($usbDisks[$i].VolumeName)) { "(无卷标)" } else { $usbDisks[$i].VolumeName }
+        Write-Host "    [$($i + 1)] $($usbDisks[$i].DeviceID)\  $lbl" -ForegroundColor White
+    }
+    $syncAns = if ($usbDisks.Count -eq 1) {
+        Read-Host "  是否一键同步复制作业包到 U 盘 $($usbDisks[0].DeviceID)\？[Y/n，默认 Y]"
+    } else {
+        Read-Host "  输入序号一键同步复制到对应 U 盘（直接回车选 1，输入 0 不同步）"
+    }
+    $targetDisk = $null
+    if ($usbDisks.Count -eq 1) {
+        if ([string]::IsNullOrWhiteSpace($syncAns) -or $syncAns -match '^[Yy]') { $targetDisk = $usbDisks[0] }
+    } elseif ([string]::IsNullOrWhiteSpace($syncAns)) {
+        $targetDisk = $usbDisks[0]
+    } elseif ($syncAns.Trim() -match '^\d+$') {
+        $pick = [int]$syncAns.Trim()
+        if ($pick -ge 1 -and $pick -le $usbDisks.Count) { $targetDisk = $usbDisks[$pick - 1] }
+    }
+    if (-not $targetDisk) {
+        Write-LabLog "未同步到 U 盘，作业包保存在桌面: $zipPath" "INFO"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Skipped" -Reason "用户选择不同步，作业包在桌面：$zipPath")
+        return $zipPath
+    }
+    $usbRoot = $targetDisk.DeviceID + "\"
+    if (-not (Test-IsRemovableDrivePath -TargetPath $usbRoot)) {
+        Write-LabLog "目标 $usbRoot 复查不是可移动盘，已取消同步（作业包仍在桌面）" "WARN"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason "目标 $usbRoot 复查不是可移动盘，未同步")
+        return $zipPath
+    }
+    try {
+        $usbZipPath = & $getUniqueZipPath $usbRoot $baseName
+        Copy-Item -LiteralPath $zipPath -Destination $usbZipPath -ErrorAction Stop
+        if ((Get-Item -LiteralPath $usbZipPath).Length -ne (Get-Item -LiteralPath $zipPath).Length) {
+            throw "复制后文件大小不一致"
+        }
+        Write-LabLog "已同步复制到 U 盘: $usbZipPath" "OK"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Success" -Reason $usbZipPath)
+    } catch {
+        Write-LabLog "同步到 U 盘失败（作业包仍在桌面 $zipPath）: $($_.Exception.Message)" "ERROR"
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason "复制到 $usbRoot 失败：$($_.Exception.Message)；桌面作业包仍在：$zipPath")
+    }
+    return $zipPath
+}
+
 function Test-AllDownloadSourcesHealth {
     param(
         [Parameter(Mandatory = $true)]
@@ -251,7 +520,7 @@ function Test-AllDownloadSourcesHealth {
         $elapsedMs = 0
         foreach ($u in $e.Urls) {
             if ([string]::IsNullOrWhiteSpace($u)) { continue }
-            $curlArgs = @("-L", "-s", "--range", "0-3", "--connect-timeout", "5", "--max-time", "8", "-A", "Mozilla/5.0 LabBoost/4.3", "-o", "NUL", "-w", "%{http_code}|%{time_total}|%{content_type}")
+            $curlArgs = @("-L", "-s", "--range", "0-3", "--connect-timeout", "5", "--max-time", "8", "-A", "Mozilla/5.0 LabBoost/4.4", "-o", "NUL", "-w", "%{http_code}|%{time_total}|%{content_type}")
             $proxyInfo = Get-LabProxyForDownload
             if ($proxyInfo.Enabled) { $curlArgs += @("--proxy", $proxyInfo.Url) }
             $curlArgs += $u
@@ -693,7 +962,7 @@ function Invoke-UsbShortcutVirusRescue {
             Where-Object { $_.CommandLine -and ($_.CommandLine -match '(?i)(\.vbs|\.vbe|Temp|AppData|ProgramData)') }
         if ($susProcs) {
             Write-Host ""
-            Write-Host "  [[WARN] 警报] 检测到本机存在可疑 VBS/VBE 后台脚本宿主进程：" -ForegroundColor Red
+            Write-Host "  [WARN] 警报] 检测到本机存在可疑 VBS/VBE 后台脚本宿主进程：" -ForegroundColor Red
             foreach ($sp in $susProcs) {
                 Write-Host "    PID=$($sp.ProcessId) | $($sp.Name) | $($sp.CommandLine)" -ForegroundColor Yellow
             }
@@ -1200,7 +1469,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "4.3.1",
+        [string]$Version = "4.4.0",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )

@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# LabBoost Reliability Module v4.3
+# LabBoost Reliability Module v4.4 UI
 # 结构化结果、步骤隔离、预检、备份、诊断报告、日志打包、缓存检查、失败重试中心
 # ==============================================================================
 
@@ -221,7 +221,7 @@ function Test-LabCaptivePortal {
         $req.Timeout = $TimeoutSec * 1000
         $req.ReadWriteTimeout = $TimeoutSec * 1000
         $req.AllowAutoRedirect = $false
-        $req.UserAgent = "LabBoost/4.3"
+        $req.UserAgent = "LabBoost/4.4"
         $resp = $req.GetResponse()
         try {
             $result.StatusCode = [int]$resp.StatusCode
@@ -514,7 +514,7 @@ function New-LabPreRunBackup {
         }
         $manifest = [ordered]@{
             format = "LabBoostPreRunBackup"
-            version = "4.3.1"
+            version = "4.4.0"
             createdAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             computerName = $env:COMPUTERNAME
             userName = $env:USERNAME
@@ -530,10 +530,14 @@ function New-LabPreRunBackup {
         $failed.Add("backup_manifest.json：$($_.Exception.Message)")
         $status = if ($saved.Count -gt 0) { "Partial" } else { "Failed" }
     }
+    # v4.4：成功/部分成功时把真实备份目录写入 LabStats，供汇总回滚命令与报告使用。
+    if ($status -in @("Success", "Partial") -and (Test-Path -LiteralPath $backupDir -PathType Container)) {
+        $script:LabStats.BackupDir = $backupDir
+    }
     $reason = "备份目录 $backupDir；已保存 $($saved.Count) 项"
     if ($failed.Count -gt 0) { $reason += "；失败：" + ($failed -join "；") }
     [void](Add-LabItemResult -Category "运行前备份" -Name "配置与注册表快照" -Status $status -Reason $reason)
-    return [PSCustomObject]@{ Status = $status; Reason = $reason; BackupDirectory = $backupDir }
+    return [PSCustomObject]@{ Status = $status; Reason = $reason; BackupDirectory = $backupDir; BackupDir = $backupDir }
 }
 
 function Get-LabDiagnosticData {
@@ -544,9 +548,28 @@ function Get-LabDiagnosticData {
     $notExecuted = @($expected | Where-Object { $doneNames -notcontains $_ } | ForEach-Object {
         [PSCustomObject]@{ Name = $_; Status = "NotExecuted"; Reason = "流程未到达该步骤或已取消" }
     })
+    # v4.4：采集运行后快照并生成对比行（Core 提供接口；缺失时降级为空，不阻断报告）。
+    $beforeSnapshot = $null
+    $afterSnapshot = $null
+    $comparisonRows = @()
+    $backupDirValue = ""
+    $retryCommandValue = '.\LabBoost.ps1 -RetryCenter'
+    try { $beforeSnapshot = $script:LabStats.BeforeSnapshot } catch {}
+    try { if ($script:LabStats.BackupDir) { $backupDirValue = [string]$script:LabStats.BackupDir } } catch {}
+    if ([string]::IsNullOrWhiteSpace($backupDirValue) -and $script:LabBackupDirectory) {
+        $backupDirValue = [string]$script:LabBackupDirectory
+    }
+    try { if ($script:LabStats.RetryCommand) { $retryCommandValue = [string]$script:LabStats.RetryCommand } } catch {}
+    if (Get-Command "Get-LabRunSnapshot" -ErrorAction SilentlyContinue) {
+        $afterSnapshot = Get-LabRunSnapshot -Phase "After"
+        $script:LabStats.AfterSnapshot = $afterSnapshot
+        if (Get-Command "Get-LabComparisonRows" -ErrorAction SilentlyContinue) {
+            $comparisonRows = @(Get-LabComparisonRows -Before $beforeSnapshot -After $afterSnapshot)
+        }
+    }
     return [ordered]@{
         GeneratedAt       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.3.1" }
+        LabBoostVersion   = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "4.4.0" }
         RootDir           = $RootDir
         LogFile           = $script:LabLogFile
         BackupDirectory   = $script:LabBackupDirectory
@@ -566,6 +589,11 @@ function Get-LabDiagnosticData {
         CacheHits         = $script:LabStats.CacheHits
         DownloadsDone     = $script:LabStats.DownloadsDone
         DiskFreedMB       = $script:LabStats.DiskFreedMB
+        BeforeSnapshot    = $beforeSnapshot
+        AfterSnapshot     = $afterSnapshot
+        ComparisonRows    = $comparisonRows
+        BackupDir         = $backupDirValue
+        RetryCommand      = $retryCommandValue
     }
 }
 
@@ -600,6 +628,18 @@ function Export-LabDiagnosticReport {
     $lines.Add("日志：$($data.LogFile)")
     $lines.Add("备份目录：$($data.BackupDirectory)")
     $lines.Add("")
+    $lines.Add("[运行前后对比]")
+    if (@($data.ComparisonRows).Count -gt 0) {
+        foreach ($row in @($data.ComparisonRows)) {
+            $lines.Add("- $($row.Label)：$($row.Before) -> $($row.After)（$($row.Delta)）")
+        }
+    } else {
+        $lines.Add("- 未采集运行前后快照")
+    }
+    if ($data.BackupDir -and (Test-Path -LiteralPath $data.BackupDir -PathType Container)) {
+        $lines.Add("回滚命令：.\LabBoost.ps1 -RestoreBackup `"$($data.BackupDir)`"")
+    }
+    $lines.Add("重试命令：$($data.RetryCommand)")
     $lines.Add("[步骤结果]")
     foreach ($step in $data.StepResults) {
         $lines.Add("- [$(ConvertTo-LabStatusText $step.Status)] $($step.Name)：$($step.Reason)（$($step.ElapsedSeconds) 秒）")
@@ -628,16 +668,16 @@ function Export-LabDiagnosticReport {
 
     $encode = { param($value) [System.Net.WebUtility]::HtmlEncode([string]$value) }
     $stepRows = foreach ($step in $data.StepResults) {
-        "<tr><td>$(& $encode (ConvertTo-LabStatusText $step.Status))</td><td>$(& $encode $step.Name)</td><td>$(& $encode $step.Reason)</td><td>$($step.ElapsedSeconds)s</td></tr>"
+        "<tr data-status='$(& $encode $step.Status)'><td>$(& $encode (ConvertTo-LabStatusText $step.Status))</td><td>$(& $encode $step.Name)</td><td>$(& $encode $step.Reason)</td><td>$($step.ElapsedSeconds)s</td></tr>"
     }
     $notRows = foreach ($step in $data.NotExecutedSteps) {
-        "<tr><td>未执行</td><td>$(& $encode $step.Name)</td><td>$(& $encode $step.Reason)</td><td>-</td></tr>"
+        "<tr data-status='NotExecuted'><td>未执行</td><td>$(& $encode $step.Name)</td><td>$(& $encode $step.Reason)</td><td>-</td></tr>"
     }
     $itemRows = foreach ($item in $data.ItemResults) {
-        "<tr><td>$(& $encode (ConvertTo-LabStatusText $item.Status))</td><td>$(& $encode $item.Category)</td><td>$(& $encode $item.Name)</td><td>$(& $encode $item.Reason)</td></tr>"
+        "<tr data-status='$(& $encode $item.Status)'><td>$(& $encode (ConvertTo-LabStatusText $item.Status))</td><td>$(& $encode $item.Category)</td><td>$(& $encode $item.Name)</td><td>$(& $encode $item.Reason)</td></tr>"
     }
     $residualRows = foreach ($item in $data.ResidualItems) {
-        "<tr><td>$(& $encode $item.Type)</td><td>$(& $encode $item.Name)</td><td>$(& $encode $item.Reason)</td><td>$(& $encode $item.Detail)</td></tr>"
+        "<tr data-status='Residual'><td>$(& $encode $item.Type)</td><td>$(& $encode $item.Name)</td><td>$(& $encode $item.Reason)</td><td>$(& $encode $item.Detail)</td></tr>"
     }
     $kpiTotal = @($data.StepResults).Count + @($data.NotExecutedSteps).Count
     $kpiOk = @($data.ItemResults | Where-Object { $_.Status -eq "Success" }).Count
@@ -645,9 +685,30 @@ function Export-LabDiagnosticReport {
     $kpiFail = @($data.ItemResults | Where-Object { $_.Status -in @("Failed","Partial","Residual","NotExecuted") }).Count + @($data.ResidualItems).Count
     $failedItems = @($data.ItemResults | Where-Object { $_.Status -in @("Failed","Partial","Residual") })
     $failedCards = foreach ($item in $failedItems) {
-        "<div class='card fail'><strong>$(& $encode $item.Name)</strong> [$(& $encode $item.Category)]<br>$(& $encode $item.Reason)<br>定点重试：<code>.\LabBoost.ps1 -RetryCenter</code></div>"
+        "<div class='card fail' data-status='$(& $encode $item.Status)'><strong>$(& $encode $item.Name)</strong> [$(& $encode $item.Category)]<br>$(& $encode $item.Reason)<br>定点重试：<code>$(& $encode $data.RetryCommand)</code> <button type='button' class='copy-btn' data-copy='$(& $encode $data.RetryCommand)'>复制命令</button></div>"
     }
-    if (-not $failedCards) { $failedCards = @("<div class='card ok'>无失败项</div>") }
+    if (-not $failedCards) { $failedCards = @("<div class='card ok' data-status='Success'>无失败项</div>") }
+    $comparisonRowHtml = foreach ($row in @($data.ComparisonRows)) {
+        "<tr><td>$(& $encode $row.Label)</td><td>$(& $encode $row.Before)</td><td>$(& $encode $row.After)</td><td>$(& $encode $row.Delta)</td></tr>"
+    }
+    if (-not $comparisonRowHtml) {
+        $comparisonRowHtml = @("<tr><td colspan='4'>未采集运行前后快照</td></tr>")
+    }
+    $commandHtml = "<p>重试命令：<code>$(& $encode $data.RetryCommand)</code> " +
+        "<button type='button' class='copy-btn' data-copy='$(& $encode $data.RetryCommand)'>复制命令</button></p>"
+    if ($data.BackupDir -and (Test-Path -LiteralPath $data.BackupDir -PathType Container)) {
+        $rollbackCommand = '.\LabBoost.ps1 -RestoreBackup "' + [string]$data.BackupDir + '"'
+        $commandHtml = "<p>回滚命令：<code>$(& $encode $rollbackCommand)</code> " +
+            "<button type='button' class='copy-btn' data-copy='$(& $encode $rollbackCommand)'>复制命令</button></p>" + $commandHtml
+    }
+    $comparisonHtml = "<div class='card compare'><h2>运行前后对比</h2>" +
+        "<table><tr><th>指标</th><th>运行前</th><th>运行后</th><th>变化</th></tr>" +
+        ($comparisonRowHtml -join "`n") + "</table>" + $commandHtml + "</div>"
+    $filterHtml = "<div class='filters' role='group' aria-label='状态筛选'>" +
+        "<button type='button' class='filter-btn active' data-filter='all'>全部</button>" +
+        "<button type='button' class='filter-btn' data-filter='failed'>失败/残留</button>" +
+        "<button type='button' class='filter-btn' data-filter='skipped'>跳过</button>" +
+        "<button type='button' class='filter-btn' data-filter='success'>成功</button></div>"
     $html = @"
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>LabBoost 诊断报告</title>
@@ -662,21 +723,96 @@ details{background:#fff;border-radius:10px;padding:12px 18px;margin:12px 0;box-s
 summary{cursor:pointer;font-weight:600}
 table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #e5e7eb;padding:7px;text-align:left;vertical-align:top}th{background:#eef6ff}
 code{background:#f1f5f9;padding:2px 6px;border-radius:4px}
+.card.compare{border-left:4px solid #38bdf8}.card.compare h2{margin:0 0 8px;font-size:18px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
+.filter-btn,.copy-btn{cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:999px;padding:5px 14px;font-size:14px}
+.filter-btn.active{background:#0ea5e9;border-color:#0ea5e9;color:#fff}
+.copy-btn{border-radius:6px;padding:2px 10px;font-size:13px}
+.filter-btn:hover,.copy-btn:hover{border-color:#38bdf8}
 </style></head>
 <body><h1>LabBoost 诊断报告</h1>
 <p>生成时间：$(& $encode $data.GeneratedAt)；版本：$(& $encode $data.LabBoostVersion)</p>
 <p>日志：<code>$(& $encode $data.LogFile)</code><br>备份目录：<code>$(& $encode $data.BackupDirectory)</code></p>
+$comparisonHtml
 <div class="kpis">
 <div class="kpi"><b>$kpiTotal</b>总步骤</div>
 <div class="kpi ok"><b>$kpiOk</b>成功</div>
 <div class="kpi skip"><b>$kpiSkip</b>跳过</div>
 <div class="kpi fail"><b>$kpiFail</b>失败与残留</div>
 </div>
+$filterHtml
 <h2>失败项与重试</h2>$($failedCards -join "`n")
 <details open><summary>步骤结果</summary><table><tr><th>状态</th><th>步骤</th><th>原因</th><th>耗时</th></tr>$($stepRows -join "`n")$($notRows -join "`n")</table></details>
 <details><summary>逐项结果</summary><table><tr><th>状态</th><th>类别</th><th>项目</th><th>原因</th></tr>$($itemRows -join "`n")</table></details>
 <details><summary>流氓清理残留</summary><table><tr><th>类型</th><th>名称</th><th>可能原因</th><th>详情</th></tr>$($residualRows -join "`n")</table></details>
 <p>驱动问题请优先通过 Windows Update 或电脑/主板厂商官方来源处理，不要安装来源不明的第三方驱动包。</p>
+<script>
+(function () {
+  var groups = {
+    failed: ["Failed", "Partial", "Residual", "NotExecuted"],
+    skipped: ["Skipped"],
+    success: ["Success"]
+  };
+  function applyFilter(name) {
+    var rows = document.querySelectorAll("[data-status]");
+    for (var i = 0; i < rows.length; i++) {
+      var status = rows[i].getAttribute("data-status");
+      var show = name === "all" || (groups[name] && groups[name].indexOf(status) >= 0);
+      rows[i].style.display = show ? "" : "none";
+    }
+    var btns = document.querySelectorAll(".filter-btn");
+    for (var j = 0; j < btns.length; j++) {
+      if (btns[j].getAttribute("data-filter") === name) {
+        btns[j].classList.add("active");
+      } else {
+        btns[j].classList.remove("active");
+      }
+    }
+  }
+  var filterBtns = document.querySelectorAll(".filter-btn");
+  for (var k = 0; k < filterBtns.length; k++) {
+    filterBtns[k].addEventListener("click", function () {
+      applyFilter(this.getAttribute("data-filter"));
+    });
+  }
+  function markCopied(btn, ok) {
+    var old = btn.getAttribute("data-label") || btn.textContent;
+    btn.setAttribute("data-label", old);
+    btn.textContent = ok ? "已复制" : "复制失败，请手动复制";
+    setTimeout(function () { btn.textContent = old; }, 1600);
+  }
+  function fallbackCopy(text, btn) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "readonly");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    document.body.removeChild(ta);
+    markCopied(btn, ok);
+  }
+  var copyBtns = document.querySelectorAll(".copy-btn");
+  for (var m = 0; m < copyBtns.length; m++) {
+    copyBtns[m].addEventListener("click", function () {
+      var btn = this;
+      var text = btn.getAttribute("data-copy") || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          markCopied(btn, true);
+        }, function () {
+          fallbackCopy(text, btn);
+        });
+      } else {
+        fallbackCopy(text, btn);
+      }
+    });
+  }
+})();
+</script>
 </body></html>
 "@
     $html | Out-File -FilePath $htmlPath -Encoding UTF8
@@ -812,13 +948,13 @@ function Show-LabRetryCenter {
                 Write-Host "   - [$(ConvertTo-LabStatusText $item.Status)] [$($item.Category)] $($item.Name)：$($item.Reason)" -ForegroundColor Red
             }
         }
-        Write-Host "   [1] 重试软件/运行库安装"
-        Write-Host "   [2] 重新打开流氓清理与残留复查"
-        Write-Host "   [3] 重试网络优化与 GitHub Hosts"
-        Write-Host "   [4] 重试系统优化与舒适度优化"
-        Write-Host "   [5] 检查离线缓存完整性"
-        Write-Host "   [6] 导出诊断报告并打包日志到桌面"
-        Write-Host "   [0] 返回"
+        Write-LabMenuLine -Line "[1] 重试软件/运行库安装" -NoBorder
+        Write-LabMenuLine -Line "[2] 重新打开流氓清理与残留复查" -NoBorder
+        Write-LabMenuLine -Line "[3] 重试网络优化与 GitHub Hosts" -NoBorder
+        Write-LabMenuLine -Line "[4] 重试系统优化与舒适度优化" -NoBorder
+        Write-LabMenuLine -Line "[5] 检查离线缓存完整性" -NoBorder
+        Write-LabMenuLine -Line "[6] 导出诊断报告并打包日志到桌面" -NoBorder
+        Write-LabMenuLine -Line "[0] 返回" -NoBorder
         $choice = Read-Host "   请选择"
         switch ($choice.Trim()) {
             "1" {

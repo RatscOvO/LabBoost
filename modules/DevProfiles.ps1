@@ -1,7 +1,7 @@
 ﻿# ==============================================================================
-# LabBoost DevProfiles Module v4.3
+# LabBoost DevProfiles Module v4.4
 # 分专业实训开发环境选装中心 (Python uv / Node22 / C++ w64devkit / Java21+Maven)
-# + 全栈国内镜像一键大换源器 (PyPI/uv/Conda/npm/Maven/Go/Rust)
+# + v4.4.0 课程预设 (cpp/java/python/web) + 全栈国内镜像一键大换源器 (PyPI/uv/Conda/npm/Maven/Go/Rust)
 # ==============================================================================
 
 
@@ -545,6 +545,273 @@ function Install-DevProfileJavaMaven {
     return ($jdkOk -and $mvnOk)
 }
 
+# ==============================================================================
+# v4.4.0 课程预设：cpp / java / python / web
+# config.json 顶层 coursePresets 只提供名称/描述/组件清单（展示用，缺失时用下方
+# 内置默认值）；实际执行函数在此硬编码映射，绝不执行配置里写死的函数名（配置即权限）。
+# dev_uv / dev_openjdk21 / dev_maven 的 componentSha256 为空是刻意的：运行时从
+# 官方 checksum 动态取哈希（见 config.json 顶层 componentChecksumModes 的
+# checksumMode=official-dynamic 说明），取不到即 fail-closed，绝不编造哈希。
+# ==============================================================================
+
+function Get-LabCoursePresets {
+    param($Config)
+    $defaults = @(
+        [PSCustomObject]@{
+            Id          = "cpp"
+            Name        = "C/C++ 课程预设"
+            Description = "w64devkit 编译套件 + VS Code C/C++ 用户设置（扩展需另行安装）"
+            Installer   = "Install-DevProfileCppW64Devkit"
+            Components  = @(
+                "w64devkit v2.12.0 (GCC / G++ / GDB / Make，settings.componentSha256.dev_w64devkit 钉死校验)",
+                "VS Code 用户 settings.json 写入 C_Cpp.default.compilerPath 与 intelliSenseMode（写入前备份，原文件非标准 JSON 时不覆盖）",
+                "提示安装 VS Code 扩展 ms-vscode.cpptools（本预设不自动安装，不假装已装）"
+            )
+        },
+        [PSCustomObject]@{
+            Id          = "java"
+            Name        = "Java 课程预设"
+            Description = "Adoptium OpenJDK 21 + Apache Maven 3.9.x + 阿里云仓库"
+            Installer   = "Install-DevProfileJavaMaven"
+            Components  = @(
+                "Adoptium OpenJDK 21 (JAVA_HOME 与 PATH，官方 SHA256 动态校验，见 componentChecksumModes.dev_openjdk21)",
+                "Apache Maven 3.9.x (MAVEN_HOME 与 PATH，Apache 官方 SHA512 动态校验，见 componentChecksumModes.dev_maven)",
+                "阿里云公共仓库写入 Maven conf/settings.xml 与用户 ~/.m2/settings.xml（写入前备份）"
+            )
+        },
+        [PSCustomObject]@{
+            Id          = "python"
+            Name        = "Python 课程预设"
+            Description = "uv / uvx 极速管理器 + 清华 PyPI 镜像（uv 本身不含 Python 解释器）"
+            Installer   = "Install-DevProfilePythonUv"
+            Components  = @(
+                "uv / uvx (官方 .sha256 动态校验，见 componentChecksumModes.dev_uv；加入 PATH)",
+                "清华 PyPI 镜像写入 pip.ini 与 uv.toml（写入前备份）",
+                "提示运行 uv python install 3.12 安装 Python 解释器（本预设不直接安装解释器）"
+            )
+        },
+        [PSCustomObject]@{
+            Id          = "web"
+            Name        = "Web 前端课程预设"
+            Description = "Node.js LTS v22 绿色版 + corepack/pnpm + 阿里云 npmmirror"
+            Installer   = "Install-DevProfileNodeLts"
+            Components  = @(
+                "Node.js LTS v22 绿色版 (官方 SHASUMS256.txt 动态校验，加入 PATH)",
+                "corepack 启用（pnpm / yarn 按需拉取）",
+                "阿里云 npmmirror 写入 npm 配置与用户 ~/.npmrc（已有 .npmrc 不覆盖）"
+            )
+        }
+    )
+    $result = [System.Collections.Generic.List[PSCustomObject]]::new()
+    foreach ($preset in $defaults) {
+        $name = $preset.Name
+        $description = $preset.Description
+        $components = @($preset.Components)
+        try {
+            if ($Config -and $Config.PSObject.Properties["coursePresets"] -and $Config.coursePresets) {
+                $cfgProp = $Config.coursePresets.PSObject.Properties[$preset.Id]
+                if ($cfgProp -and $cfgProp.Value) {
+                    $cfg = $cfgProp.Value
+                    if ($cfg.PSObject.Properties["name"] -and -not [string]::IsNullOrWhiteSpace([string]$cfg.name)) {
+                        $name = [string]$cfg.name
+                    }
+                    if ($cfg.PSObject.Properties["description"] -and -not [string]::IsNullOrWhiteSpace([string]$cfg.description)) {
+                        $description = [string]$cfg.description
+                    }
+                    if ($cfg.PSObject.Properties["components"]) {
+                        $cfgComponents = @($cfg.components | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+                        if ($cfgComponents.Count -gt 0) { $components = $cfgComponents }
+                    }
+                }
+            }
+        } catch {}
+        $result.Add([PSCustomObject]@{
+            Id          = $preset.Id
+            Name        = $name
+            Description = $description
+            Components  = $components
+            Installer   = $preset.Installer
+        })
+    }
+    return $result.ToArray()
+}
+
+function Write-LabVsCodeCppSettings {
+    # 安全写入 VS Code 用户 settings.json 的 C/C++ 片段：先备份；原文件含注释/尾逗号等
+    # JSONC 写法导致标准 JSON 解析失败时绝不覆盖，只提示手动添加。
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CompilerPath
+    )
+    if ([string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        Write-LabLog "未取得 APPDATA，跳过 VS Code C/C++ 用户设置写入" "WARN"
+        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Skipped" -Reason "未取得 APPDATA，未写入 settings.json")
+        return $false
+    }
+    $settingsFile = Join-Path $env:APPDATA "Code\User\settings.json"
+    $settingsObj = [PSCustomObject]@{}
+    $backupPath = ""
+    if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
+        try {
+            $rawText = [System.IO.File]::ReadAllText($settingsFile)
+            if (-not [string]::IsNullOrWhiteSpace($rawText)) {
+                $parsed = $rawText | ConvertFrom-Json -ErrorAction Stop
+                if ($parsed -isnot [PSCustomObject]) { throw "settings.json 顶层不是 JSON 对象" }
+                $settingsObj = $parsed
+            }
+        } catch {
+            Write-LabLog "VS Code settings.json 无法按标准 JSON 解析（可能含注释/尾逗号等 JSONC 写法），为避免覆盖原配置已跳过自动写入：$settingsFile（$($_.Exception.Message)）。请手动添加 C_Cpp.default.compilerPath = $CompilerPath" "WARN"
+            [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Skipped" -Reason "settings.json 非标准 JSON，未覆盖原配置；请手动设置 C_Cpp.default.compilerPath = $CompilerPath")
+            return $false
+        }
+        # 备份：优先 .labboost.bak，已存在则带时间戳，绝不覆盖旧备份；备份失败则不写入。
+        $backupPath = "$settingsFile.labboost.bak"
+        if (Test-Path -LiteralPath $backupPath) {
+            $backupPath = "$settingsFile.labboost." + (Get-Date -Format "yyyyMMdd_HHmmss") + ".bak"
+        }
+        try {
+            Copy-Item -LiteralPath $settingsFile -Destination $backupPath -Force -ErrorAction Stop
+        } catch {
+            Write-LabLog "备份 VS Code settings.json 失败，已跳过写入以免丢失原配置：$($_.Exception.Message)" "WARN"
+            [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Skipped" -Reason "原 settings.json 备份失败，未写入")
+            return $false
+        }
+    }
+    try {
+        $settingsObj | Add-Member -NotePropertyName "C_Cpp.default.compilerPath" -NotePropertyValue $CompilerPath -Force
+        $settingsObj | Add-Member -NotePropertyName "C_Cpp.default.intelliSenseMode" -NotePropertyValue "windows-gcc-x64" -Force
+        $json = $settingsObj | ConvertTo-Json -Depth 10
+        Write-Utf8NoBomWithBackup -FilePath $settingsFile -Content ($json + "`r`n")
+        $reason = "已写入 C_Cpp.default.compilerPath = $CompilerPath"
+        if ($backupPath) { $reason += "；原配置备份：$backupPath" }
+        Write-LabLog "VS Code C/C++ 用户设置已写入：$settingsFile（$reason）" "OK"
+        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Success" -Reason $reason)
+        return $true
+    } catch {
+        Write-LabLog "写入 VS Code C/C++ 用户设置失败：$($_.Exception.Message)" "WARN"
+        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Failed" -Reason $_.Exception.Message)
+        return $false
+    }
+}
+
+function Write-LabVsCodeCppExtensionHint {
+    # 只检测并提示 ms-vscode.cpptools 是否已装，绝不自动安装、绝不假装已装。
+    $extId = "ms-vscode.cpptools"
+    $codeCmd = $null
+    if (Get-Command "Find-VsCodeCmd" -ErrorAction SilentlyContinue) {
+        try { $codeCmd = Find-VsCodeCmd } catch {}
+    }
+    if (-not $codeCmd) {
+        Write-LabLog "未检测到 VS Code (code.cmd)：C/C++ 扩展 $extId 尚未安装。请先安装 VS Code，再在扩展市场搜索 C/C++ 安装，或运行 code --install-extension $extId" "WARN"
+        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 扩展" -Status "Skipped" -Reason "未检测到 VS Code，$extId 未安装，需手动安装")
+        return $false
+    }
+    $installed = $false
+    try {
+        foreach ($line in @(& $codeCmd --list-extensions 2>$null)) {
+            if (([string]$line).Trim() -ieq $extId) { $installed = $true; break }
+        }
+    } catch {}
+    if ($installed) {
+        Write-LabLog "已检测到 VS Code C/C++ 扩展 $extId" "OK"
+        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 扩展" -Status "Success" -Reason "已检测到 $extId")
+        return $true
+    }
+    Write-LabLog "VS Code 已检测到，但 C/C++ 扩展 $extId 未安装（本预设不自动安装）。请在扩展市场安装 C/C++，或运行：code --install-extension $extId" "WARN"
+    [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 扩展" -Status "Skipped" -Reason "$extId 未安装，需手动安装：code --install-extension $extId")
+    return $false
+}
+
+function Invoke-LabCoursePreset {
+    # 执行前打印组件清单并确认（-Confirmed 跳过确认，清单仍打印）。
+    # 返回核心安装函数的结果；cpp 的 settings/扩展提示单独记逐项结果，不改变返回值。
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("cpp", "java", "python", "web")]
+        [string]$Preset,
+        [Parameter(Mandatory = $true)]
+        $Config,
+        [Parameter(Mandatory = $true)]
+        [string]$CacheDir,
+        $MirrorContext = $null,
+        [switch]$Confirmed
+    )
+    $presetDef = @(Get-LabCoursePresets -Config $Config | Where-Object { $_.Id -eq $Preset }) | Select-Object -First 1
+    if (-not $presetDef) {
+        [void](Add-LabItemResult -Category "课程预设" -Name "课程预设 $Preset" -Status "Failed" -Reason "未知课程预设：$Preset")
+        return $false
+    }
+
+    Write-LabLog "课程预设 [$Preset] $($presetDef.Name)：$($presetDef.Description)" "STEP"
+    Write-Host "   课程预设 [$Preset] $($presetDef.Name) 组件清单：" -ForegroundColor Yellow
+    $componentIndex = 1
+    foreach ($component in @($presetDef.Components)) {
+        Write-Host "     $componentIndex. $component" -ForegroundColor Gray
+        $componentIndex++
+    }
+
+    if ($script:LabDryRun) {
+        [void](Add-LabItemResult -Category "课程预设" -Name $presetDef.Name -Status "Skipped" -Reason "DryRun 只检查模式：已打印组件清单，未执行任何安装或写入")
+        return $false
+    }
+    if (-not $Confirmed) {
+        $answer = Read-Host "   输入 Y 开始安装以上组件，直接回车取消"
+        if ($answer -notmatch '^[Yy](es)?$') {
+            [void](Add-LabItemResult -Category "课程预设" -Name $presetDef.Name -Status "Skipped" -Reason "用户未确认，已取消")
+            return $false
+        }
+    }
+
+    if (-not $MirrorContext -and (Get-Command "Invoke-MirrorDetection" -ErrorAction SilentlyContinue)) {
+        try {
+            $MirrorContext = Invoke-MirrorDetection -Config $Config
+        } catch {
+            Write-LabLog "镜像检测失败，将以无镜像上下文继续（各安装函数自带官方源回退）：$($_.Exception.Message)" "WARN"
+            $MirrorContext = $null
+        }
+    }
+
+    $ok = $false
+    try {
+        switch ($Preset) {
+            "cpp" {
+                $ok = [bool](Install-DevProfileCppW64Devkit -Config $Config -MirrorContext $MirrorContext -CacheDir $CacheDir)
+                if ($ok) {
+                    $toolsDir = "C:\LabTools"
+                    if ($Config -and $Config.settings -and $Config.settings.toolsInstallDir) {
+                        $toolsDir = [string]$Config.settings.toolsInstallDir
+                    }
+                    $gppExe = Join-Path $toolsDir "w64devkit\bin\g++.exe"
+                    if (-not (Test-Path -LiteralPath $gppExe -PathType Leaf)) {
+                        $foundGpp = Get-ChildItem -Path $toolsDir -Recurse -Filter "g++.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+                        if ($foundGpp) { $gppExe = $foundGpp.FullName }
+                    }
+                    if (Test-Path -LiteralPath $gppExe -PathType Leaf) {
+                        [void](Write-LabVsCodeCppSettings -CompilerPath $gppExe)
+                    } else {
+                        Write-LabLog "w64devkit 已报告成功但未找到 g++.exe，跳过 VS Code C/C++ 用户设置写入" "WARN"
+                        [void](Add-LabItemResult -Category "课程预设" -Name "VS Code C/C++ 用户设置" -Status "Skipped" -Reason "未找到 g++.exe，未写入 settings.json")
+                    }
+                }
+                [void](Write-LabVsCodeCppExtensionHint)
+            }
+            "java"   { $ok = [bool](Install-DevProfileJavaMaven -Config $Config -MirrorContext $MirrorContext -CacheDir $CacheDir) }
+            "python" { $ok = [bool](Install-DevProfilePythonUv -Config $Config -MirrorContext $MirrorContext -CacheDir $CacheDir) }
+            "web"    { $ok = [bool](Install-DevProfileNodeLts -Config $Config -MirrorContext $MirrorContext -CacheDir $CacheDir) }
+        }
+    } catch {
+        [void](Add-LabItemResult -Category "课程预设" -Name $presetDef.Name -Status "Failed" -Reason "异常：$($_.Exception.Message)")
+        return $false
+    }
+
+    if ($ok) {
+        [void](Add-LabItemResult -Category "课程预设" -Name $presetDef.Name -Status "Success" -Reason "核心组件安装函数返回成功，逐项结果见开发环境类别")
+    } else {
+        [void](Add-LabItemResult -Category "课程预设" -Name $presetDef.Name -Status "Failed" -Reason "核心组件安装失败，详见上方逐项原因")
+    }
+    return $ok
+}
+
 function Show-DevProfilesMenu {
     param(
         [Parameter(Mandatory = $true)]
@@ -572,7 +839,9 @@ function Show-DevProfilesMenu {
         $stJava = if ($hasJava -and $hasMvn) { "[[OK]已装]" } elseif ($hasJava) { "[[WARN]缺Maven]" } else { "[[SKIP]未装]" }
 
         Write-Host ""
-        Write-Host "    分专业实训开发环境选装中心 & 全栈国内镜像大换源器（支持组合输入如 1,2 或 1-4）：" -ForegroundColor Yellow
+        $coursePresets = @(Get-LabCoursePresets -Config $Config)
+
+        Write-Host "    分专业实训开发环境选装中心 & 全栈国内镜像大换源器（1-5 单项/换源，6-9 课程预设，支持组合输入如 1,2 或 6-9）：" -ForegroundColor Yellow
         Write-Host ""
         Write-Host "   [1] " -ForegroundColor Green -NoNewline
         Write-Host "$stUv Python 极速开发包   " -ForegroundColor White -NoNewline
@@ -594,21 +863,37 @@ function Show-DevProfilesMenu {
         Write-Host " 全栈国内镜像一键大换源器" -ForegroundColor Yellow -NoNewline
         Write-Host " : 一次性配好 PyPI/uv、Conda、npm、Maven、Go、Rust 6大国内源" -ForegroundColor Gray
 
+        Write-Host "   [6] " -ForegroundColor Green -NoNewline
+        Write-Host "课程预设 cpp (C/C++)   " -ForegroundColor White -NoNewline
+        Write-Host " : $($coursePresets[0].Description)" -ForegroundColor Gray
+
+        Write-Host "   [7] " -ForegroundColor Green -NoNewline
+        Write-Host "课程预设 java          " -ForegroundColor White -NoNewline
+        Write-Host " : $($coursePresets[1].Description)" -ForegroundColor Gray
+
+        Write-Host "   [8] " -ForegroundColor Green -NoNewline
+        Write-Host "课程预设 python        " -ForegroundColor White -NoNewline
+        Write-Host " : $($coursePresets[2].Description)" -ForegroundColor Gray
+
+        Write-Host "   [9] " -ForegroundColor Green -NoNewline
+        Write-Host "课程预设 web (前端)    " -ForegroundColor White -NoNewline
+        Write-Host " : $($coursePresets[3].Description)" -ForegroundColor Gray
+
         Write-Host "   [0] " -ForegroundColor DarkGray -NoNewline
         Write-Host "返回主菜单" -ForegroundColor DarkGray
         Write-Host ""
 
-        $sel = Read-Host "   请选择编号（支持多选如 1,2 或 1-5，0 返回）"
+        $sel = Read-Host "   请选择编号（1-5 单项/换源，6-9 课程预设，支持多选如 1,2 或 6-9，0 返回）"
         if ([string]::IsNullOrWhiteSpace($sel) -or $sel.Trim() -eq "0") { return }
 
-        $indices = Parse-SelectionIndices -InputText $sel -MaxIndex 5
+        $indices = Parse-SelectionIndices -InputText $sel -MaxIndex 9
         if ($indices.Count -eq 0) {
-            Write-Host "   [!] 无效输入，请输入 1~5 或组合如 1,2" -ForegroundColor Red
+            Write-Host "   [!] 无效输入，请输入 1~9 或组合如 1,2 / 6-9" -ForegroundColor Red
             Start-Sleep -Milliseconds 900
             continue
         }
 
-        $needNetworkInstall = ($indices | Where-Object { $_ -in @(1, 2, 3, 4) }).Count -gt 0
+        $needNetworkInstall = ($indices | Where-Object { $_ -in @(1, 2, 3, 4, 6, 7, 8, 9) }).Count -gt 0
         if ($needNetworkInstall -and -not $mirrorCtx) {
             $mirrorCtx = Invoke-MirrorDetection -Config $Config
         }
@@ -621,6 +906,10 @@ function Show-DevProfilesMenu {
                     3 { [void](Install-DevProfileCppW64Devkit -Config $Config -MirrorContext $mirrorCtx -CacheDir $CacheDir) }
                     4 { [void](Install-DevProfileJavaMaven -Config $Config -MirrorContext $mirrorCtx -CacheDir $CacheDir) }
                     5 { [void](Invoke-DevMirrorsAllInOne) }
+                    6 { [void](Invoke-LabCoursePreset -Preset "cpp" -Config $Config -CacheDir $CacheDir -MirrorContext $mirrorCtx) }
+                    7 { [void](Invoke-LabCoursePreset -Preset "java" -Config $Config -CacheDir $CacheDir -MirrorContext $mirrorCtx) }
+                    8 { [void](Invoke-LabCoursePreset -Preset "python" -Config $Config -CacheDir $CacheDir -MirrorContext $mirrorCtx) }
+                    9 { [void](Invoke-LabCoursePreset -Preset "web" -Config $Config -CacheDir $CacheDir -MirrorContext $mirrorCtx) }
                 }
             } catch {
                 [void](Add-LabItemResult -Category "开发环境" -Name "开发环境选项 $i" -Status "Failed" -Reason "异常后继续后续选项：$($_.Exception.Message)")

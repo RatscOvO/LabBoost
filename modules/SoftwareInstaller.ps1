@@ -705,7 +705,7 @@ function Start-LabPrefetchPipeline {
                     if ($hasAria -and $minSize -ge 5000000) {
                         $aName = Split-Path $tmp -Leaf
                         $aDir = Split-Path $tmp -Parent
-                        & $Aria2Path -x 8 -s 8 -k 1M --continue=true --auto-file-renaming=false --allow-overwrite=true --connect-timeout=12 --timeout=25 --max-tries=2 --summary-interval=0 --console-log-level=error --user-agent=LabBoost/4.3 -d $aDir -o $aName $u 2>$null | Out-Null
+                        & $Aria2Path -x 8 -s 8 -k 1M --continue=true --auto-file-renaming=false --allow-overwrite=true --connect-timeout=12 --timeout=25 --max-tries=2 --summary-interval=0 --console-log-level=error --user-agent=LabBoost/4.4 -d $aDir -o $aName $u 2>$null | Out-Null
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $minSize) -and (Test-HeaderLocal -P $tmp -RealOut $outFile)) {
                             Move-Item -Path $tmp -Destination $outFile -Force -ErrorAction Stop
                             if (Test-Path "$tmp.aria2") { Remove-Item "$tmp.aria2" -Force -ErrorAction SilentlyContinue }
@@ -716,7 +716,7 @@ function Start-LabPrefetchPipeline {
                         if (Test-Path "$tmp.aria2") { Remove-Item "$tmp.aria2" -Force -ErrorAction SilentlyContinue }
                     }
                     if (-not $downloaded -and $hasCurl -and -not $SharedState.Cancel) {
-                        & $curlPath -L -s --fail --ssl-no-revoke --connect-timeout 12 --max-time $Timeout -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.3" -o $tmp $u 2>$null | Out-Null
+                        & $curlPath -L -s --fail --ssl-no-revoke --connect-timeout 12 --max-time $Timeout -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LabBoost/4.4" -o $tmp $u 2>$null | Out-Null
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $minSize) -and (Test-HeaderLocal -P $tmp -RealOut $outFile)) {
                             Move-Item -Path $tmp -Destination $outFile -Force -ErrorAction Stop
                             $downloaded = $true
