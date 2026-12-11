@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.2.1
+
+- 热修真机 P0：所有 .bat 的 rem/:: 注释改为纯英文 ASCII 且纯 CRLF，修复 cmd.exe 截断中文注释报错。
+- 热修 Web 转圈：/api/status 禁同步 Test-Connection/Win32_Processor，CPU 用 PerformanceCounter NextValue，内存/网络连通性后台 Runspace 快照（5 秒/20 秒），只读缓存秒返；/api/network 无测速缓存秒返待测速列表+注册表代理，不同步测速/扫端口；前端 api() 8 秒 AbortController 超时提示，首屏先 status 再错峰 scenarios/network。
+
 ## 5.2.0
 
 - 弹性下载引擎：多源测速排序、熔断、.part Range 续传、低速看门狗、分级重试、校验失败切源；代理感知与死代理清理、Web 代理模式切换。

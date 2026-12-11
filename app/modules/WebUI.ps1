@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.0 本地 Web 控制台后端
+﻿# LabBoost v5.2.1 本地 Web 控制台后端
 # 安全边界：HttpListener 仅绑定 127.0.0.1 随机高端口；每次启动生成高熵 Token，
 # 所有 /api/* 必须带 X-LabBoost-Token（或 ?token= 仅用于浏览器下载链接）；
 # 写操作仅 POST。局域网秒传是独立 TcpListener（用户显式启动，独立 Token + LabDrop 隔离）。
@@ -11,6 +11,9 @@ $script:LabMirrorBenchCache = $null
 $script:LabMirrorBenchCacheAt = $null
 $script:LabEnvCache = $null
 $script:LabEnvCacheAt = $null
+$script:LabWebMetricsCache = $null
+$script:LabWebCpuCounter = $null
+$script:LabWebMetricsWorker = $null
 
 function New-LabWebToken {
     $bytes = New-Object byte[] 32
@@ -82,47 +85,119 @@ function Read-LabWebBody {
     } finally { $ms.Dispose() }
 }
 
+function Initialize-LabWebMetricsCache {
+    # v5.2.1: /api/status must return in <150ms. Slow probes (CIM memory,
+    # ICMP ping) run in a background runspace writing a synchronized
+    # snapshot; the request thread only reads the snapshot + a primed
+    # PerformanceCounter NextValue() (<1ms) + DriveInfo.
+    if ($script:LabWebMetricsCache) { return }
+    $cache = [hashtable]::Synchronized(@{
+        stop = $false
+        memPct = -1; memUsedGB = -1; memTotalGB = -1
+        online = $null; latencyMs = -1; netNote = "后台探测中"
+        updated = ""
+    })
+    $script:LabWebMetricsCache = $cache
+    try {
+        $counter = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
+        [void]$counter.NextValue()
+        $script:LabWebCpuCounter = $counter
+    } catch { $script:LabWebCpuCounter = $null }
+    $workerScript = {
+        param($Cache)
+        $lastPing = [datetime]::MinValue
+        while (-not $Cache.stop) {
+            try {
+                $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+                $total = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
+                $free = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+                $used = [math]::Round($total - $free, 1)
+                $Cache.memTotalGB = $total
+                $Cache.memUsedGB = $used
+                if ($total -gt 0) { $Cache.memPct = [math]::Round(100.0 * $used / $total, 0) }
+            } catch {}
+            if (((Get-Date) - $lastPing).TotalSeconds -ge 20) {
+                $lastPing = Get-Date
+                $ping = $null
+                try {
+                    $ping = New-Object System.Net.NetworkInformation.Ping
+                    $reply = $ping.Send("223.5.5.5", 2000)
+                    if ($reply -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
+                        $Cache.online = $true
+                        $Cache.latencyMs = [int]$reply.RoundtripTime
+                        $Cache.netNote = "ICMP 可达（校园网认证状态以浏览器为准）"
+                    } else {
+                        $Cache.online = $false
+                        $Cache.latencyMs = -1
+                        $Cache.netNote = "ICMP 不可达，可能未认证校园网或禁 ping"
+                    }
+                } catch {
+                    $Cache.online = $false
+                    $Cache.latencyMs = -1
+                    $Cache.netNote = "网络探测失败：$($_.Exception.Message)"
+                } finally {
+                    if ($ping) { try { $ping.Dispose() } catch {} }
+                }
+            }
+            $Cache.updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            Start-Sleep -Seconds 5
+        }
+    }
+    try {
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript($workerScript).AddArgument($cache)
+        $handle = $ps.BeginInvoke()
+        $script:LabWebMetricsWorker = @{ PS = $ps; Handle = $handle }
+    } catch { $script:LabWebMetricsWorker = $null }
+}
+
+function Stop-LabWebMetricsCache {
+    try { if ($script:LabWebMetricsCache) { $script:LabWebMetricsCache.stop = $true } } catch {}
+    try { if ($script:LabWebCpuCounter) { $script:LabWebCpuCounter.Dispose() } } catch {}
+    $script:LabWebCpuCounter = $null
+    # Do not wait on the worker: it may sit in a CIM/ping call; process
+    # exit reaps it. Waiting here could hang shutdown.
+    $script:LabWebMetricsWorker = $null
+    $script:LabWebMetricsCache = $null
+}
+
 function Get-LabWebMetrics {
     param($Config, [string]$RootDir, [bool]$IsAdmin)
-    $cpu = -1; $memPct = -1; $memUsed = -1; $memTotal = -1
+    # Fast path only: cached snapshot + PerformanceCounter + DriveInfo.
+    # No synchronous ping or CIM processor/OS queries here.
+    Initialize-LabWebMetricsCache
+    $cache = $script:LabWebMetricsCache
+    $cpu = -1
     try {
-        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
-        $memTotal = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
-        $free = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
-        $memUsed = [math]::Round($memTotal - $free, 1)
-        if ($memTotal -gt 0) { $memPct = [math]::Round(100.0 * $memUsed / $memTotal, 0) }
-    } catch {}
-    try {
-        $cpuObj = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
-        if ($null -ne $cpuObj.LoadPercentage) { $cpu = [int]$cpuObj.LoadPercentage }
-    } catch {}
-    $snap = $null
-    try { $snap = Get-LabRunSnapshot -Phase "Current" } catch {}
-    $diskFree = if ($snap) { $snap.DiskFreeGB } else { -1 }
-    $diskTotal = -1
+        if ($script:LabWebCpuCounter) {
+            $cpu = [int][math]::Round($script:LabWebCpuCounter.NextValue(), 0)
+            if ($cpu -lt 0) { $cpu = 0 }
+            if ($cpu -gt 100) { $cpu = 100 }
+        }
+    } catch { $cpu = -1 }
+    $memPct = -1; $memUsed = -1; $memTotal = -1
+    $online = $null; $latency = -1; $netNote = "后台探测中"
+    if ($cache) {
+        $memPct = $cache.memPct; $memUsed = $cache.memUsedGB; $memTotal = $cache.memTotalGB
+        $online = $cache.online; $latency = $cache.latencyMs; $netNote = [string]$cache.netNote
+    }
+    $diskFree = -1; $diskTotal = -1
     try {
         $driveRoot = if ($env:SystemDrive -match '^[A-Za-z]:$') { $env:SystemDrive + "\" } else { "C:\" }
         $di = New-Object System.IO.DriveInfo($driveRoot)
-        if ($di.IsReady) { $diskTotal = [math]::Round($di.TotalSize / 1GB, 1) }
-    } catch {}
-    $latency = -1; $online = $false; $netNote = "未探测"
-    try {
-        $ping = Test-Connection -ComputerName "223.5.5.5" -Count 1 -ErrorAction SilentlyContinue
-        if ($ping) {
-            $online = $true
-            $latency = [int]$ping.ResponseTime
-            $netNote = "ICMP 可达（校园网认证状态以浏览器为准）"
-        } else {
-            $netNote = "ICMP 不可达，可能未认证校园网或禁 ping"
+        if ($di.IsReady) {
+            $diskTotal = [math]::Round($di.TotalSize / 1GB, 1)
+            $diskFree = [math]::Round($di.AvailableFreeSpace / 1GB, 1)
         }
-    } catch { $netNote = "网络探测失败：$($_.Exception.Message)" }
-    # 安全评分：透明规则扣分，不冒充杀毒扫描。
+    } catch {}
+    # 安全评分：透明规则扣分，不冒充杀毒扫描。网络未探测完不扣分。
     $score = 100
     $notes = [System.Collections.Generic.List[string]]::new()
     if (-not $IsAdmin) { $score -= 10; $notes.Add("非管理员运行，机器级修复受限") }
     if ($diskFree -ge 0 -and $diskFree -lt 10) { $score -= 20; $notes.Add("系统盘可用不足 10 GB") }
     elseif ($diskFree -ge 0 -and $diskFree -lt 20) { $score -= 10; $notes.Add("系统盘可用不足 20 GB") }
-    if (-not $online) { $score -= 15; $notes.Add("网络 ICMP 不可达") }
+    if ($online -eq $false) { $score -= 15; $notes.Add("网络 ICMP 不可达") }
+    elseif ($null -eq $online) { $notes.Add("网络连通性后台探测中") }
     try {
         $residual = [int]$script:LabStats.BloatwareResidualCount
         if ($residual -gt 0) { $score -= [math]::Min(30, $residual * 5); $notes.Add("已知流氓残留 $residual 项") }
@@ -143,7 +218,7 @@ function Get-LabWebMetrics {
     } catch {}
     return @{
         ok = $true
-        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.0" }
+        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.1" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
         memoryPercent = $memPct
@@ -151,7 +226,7 @@ function Get-LabWebMetrics {
         memoryTotalGB = $memTotal
         diskFreeGB = $diskFree
         diskTotalGB = $diskTotal
-        network = @{ online = $online; latencyMs = $latency; note = $netNote }
+        network = @{ online = [bool]$online; pending = ($null -eq $online); latencyMs = $latency; note = $netNote }
         safetyScore = $score
         safetyNotes = @($notes)
         comparison = $comparison
@@ -598,6 +673,9 @@ $script:LabMirrorBenchCache = $null
 $script:LabMirrorBenchCacheAt = $null
 $script:LabEnvCache = $null
 $script:LabEnvCacheAt = $null
+$script:LabWebMetricsCache = $null
+$script:LabWebCpuCounter = $null
+$script:LabWebMetricsWorker = $null
         return @{ ok = $true; implemented = $true; running = $false; message = "秒传已停止" }
     }
     return @{ ok = $true; implemented = $true; running = $false; message = "秒传未在运行" }
@@ -1084,8 +1162,11 @@ function Invoke-LabMirrorBench {
     $pool.Close(); $pool.Dispose()
     $ranked = @($results | Sort-Object @{ Expression = { if ($_.reachable) { 0 } else { 1 } } }, latencyMs)
     $best = @($ranked | Where-Object { $_.reachable }) | Select-Object -First 1
-    return @{ ok = $true; implemented = $true; results = $ranked
+    $benchResult = @{ ok = $true; implemented = $true; results = $ranked
               best = $best; message = if ($best) { "最快可用源：$($best.name)（$($best.latencyMs) ms）" } else { "全部节点不可达，请检查校园网认证" } }
+    $script:LabMirrorBenchCache = $benchResult
+    $script:LabMirrorBenchCacheAt = Get-Date
+    return $benchResult
 }
 
 function Invoke-LabMirrorApply {
@@ -1336,38 +1417,75 @@ function Get-LabCircuitForWeb {
     return "closed"
 }
 
+function Get-LabRegistryProxyInfo {
+    # Fast path for /api/network: registry + env only, no TCP port scan.
+    # alive/dead stay $false = unknown until a real probe runs elsewhere.
+    param($Config, [string]$RootDir)
+    $mode = "auto"
+    try {
+        if (Get-Command "Get-LabProxyMode" -ErrorAction SilentlyContinue) {
+            $mode = [string](Get-LabProxyMode -Config $Config -RootDir $RootDir)
+        }
+    } catch {}
+    $proxies = @()
+    $seen = @{}
+    foreach ($name in @("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")) {
+        $value = [System.Environment]::GetEnvironmentVariable($name, "Process")
+        if ([string]::IsNullOrWhiteSpace([string]$value)) { continue }
+        $url = ([string]$value).Trim()
+        if ($url -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') { $url = "http://$url" }
+        if ($seen.ContainsKey($url.ToLowerInvariant())) { continue }
+        $seen[$url.ToLowerInvariant()] = $true
+        $proxies += @{ url = $url; source = "环境变量 $name"; alive = $false; dead = $false; probed = $false }
+    }
+    try {
+        $reg = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
+        if ($reg -and $reg.ProxyEnable -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$reg.ProxyServer)) {
+            $server = ([string]$reg.ProxyServer).Trim()
+            $selected = $server
+            if ($server -match '(?:^|;)\s*https=([^;]+)') { $selected = $Matches[1].Trim() }
+            elseif ($server -match '(?:^|;)\s*http=([^;]+)') { $selected = $Matches[1].Trim() }
+            elseif ($server -match '(?:^|;)\s*socks=([^;]+)') { $selected = "socks5://" + $Matches[1].Trim() }
+            elseif ($server.Contains("=")) { $selected = (($server -split ";")[0] -split "=", 2)[1].Trim() }
+            if ($selected -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') { $selected = "http://$selected" }
+            if (-not $seen.ContainsKey($selected.ToLowerInvariant())) {
+                $proxies += @{ url = $selected; source = "Windows 系统代理"; alive = $false; dead = $false; probed = $false }
+            }
+        }
+        if ($reg -and -not [string]::IsNullOrWhiteSpace([string]$reg.AutoConfigURL)) {
+            $proxies += @{ url = [string]$reg.AutoConfigURL; source = "PAC 自动代理"; alive = $false; dead = $false; probed = $false }
+        }
+    } catch {}
+    return @{ mode = $mode; proxies = $proxies }
+}
+
 function Get-LabNetworkInfo {
     param($Config, [string]$RootDir)
-    $awareness = $null
-    if (Get-Command "Get-LabProxyAwareness" -ErrorAction SilentlyContinue) {
-        $awareness = Get-LabProxyAwareness -Config $Config -RootDir $RootDir
-    }
-    $proxyMode = "auto"
-    $proxies = @()
-    if ($awareness) {
-        $proxyMode = [string]$awareness.Mode
-        $proxies = @($awareness.Candidates | ForEach-Object {
-            @{ url = [string]$_.url; source = [string]$_.source
-               alive = [bool]$_.alive; dead = [bool]$_.dead }
-        })
-    }
-    # 镜像延迟复用 bench 结果并缓存 120 秒，避免前端轮询反复并发探测阻塞单线程服务。
+    # v5.2.1: never bench synchronously here. No cache -> pending list
+    # immediately; latency fills in after user clicks bench (POST
+    # /api/mirrors/bench updates the cache). Proxy info is registry-only.
+    $proxyInfo = Get-LabRegistryProxyInfo -Config $Config -RootDir $RootDir
     $bench = $null
     if ($script:LabMirrorBenchCache -and $script:LabMirrorBenchCacheAt -and
         ((Get-Date) - $script:LabMirrorBenchCacheAt).TotalSeconds -lt 120) {
         $bench = $script:LabMirrorBenchCache
-    } else {
-        $bench = Invoke-LabMirrorBench -Config $Config
-        $script:LabMirrorBenchCache = $bench
-        $script:LabMirrorBenchCacheAt = Get-Date
     }
-    $mirrors = @($bench.results | ForEach-Object {
-        @{ id = [string]$_.id; name = [string]$_.name; url = [string]$_.url
-           latencyMs = [int]$_.latencyMs; reachable = [bool]$_.reachable
-           circuit = (Get-LabCircuitForWeb -RootDir $RootDir -Url ([string]$_.url)) }
-    })
+    if ($bench) {
+        $mirrors = @($bench.results | ForEach-Object {
+            @{ id = [string]$_.id; name = [string]$_.name; url = [string]$_.url
+               latencyMs = [int]$_.latencyMs; reachable = [bool]$_.reachable; pending = $false
+               circuit = (Get-LabCircuitForWeb -RootDir $RootDir -Url ([string]$_.url)) }
+        })
+    } else {
+        $mirrors = @(Get-LabMirrorProbeList -Config $Config | ForEach-Object {
+            @{ id = [string]$_.id; name = [string]$_.name; url = [string]$_.url
+               latencyMs = -1; reachable = $false; pending = $true; state = "pending"; note = "待测速"
+               circuit = (Get-LabCircuitForWeb -RootDir $RootDir -Url ([string]$_.url)) }
+        })
+    }
     return @{
-        ok = $true; proxyMode = $proxyMode; proxies = $proxies; mirrors = $mirrors
+        ok = $true; proxyMode = [string]$proxyInfo.mode; proxies = @($proxyInfo.proxies)
+        mirrors = $mirrors; benchCached = [bool]$bench
         download = (Get-LabDownloadStatusForWeb -RootDir $RootDir)
     }
 }
@@ -1840,6 +1958,7 @@ function Start-LabWebUI {
         Write-LabLog "未找到 Web 控制台页面：$indexPath" "ERROR"
         return $false
     }
+    Initialize-LabWebMetricsCache
     $port = Get-LabWebFreePort
     $token = New-LabWebToken
     $listener = New-Object System.Net.HttpListener
@@ -1853,7 +1972,7 @@ function Start-LabWebUI {
     }
     $script:LabWebState = @{ Port = $port; Token = $token; Url = "${prefix}?token=$token" }
     Write-Host ""
-    Write-Host "  LabBoost v5.2.0 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
+    Write-Host "  LabBoost v5.2.1 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
     Write-Host "  地址: $($script:LabWebState.Url)" -ForegroundColor Cyan
     Write-Host "  关闭此窗口或按 Ctrl+C 停止；命令行 TUI 请用 -Cli。" -ForegroundColor Gray
     try { Start-Process $script:LabWebState.Url } catch {
@@ -1995,6 +2114,7 @@ function Start-LabWebUI {
             }
         }
     } finally {
+        try { Stop-LabWebMetricsCache } catch {}
         try { [void](Stop-LabLanDrop) } catch {}
         try { $listener.Stop() } catch {}
         try { $listener.Close() } catch {}

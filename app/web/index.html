@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LabBoost v5.2.0 本地控制台</title>
+<title>LabBoost v5.2.1 本地控制台</title>
 <style>
 :root{
   --blue:#2563EB; --blue-dark:#1D4ED8; --green:#10B981; --amber:#F59E0B; --red:#EF4444;
@@ -720,7 +720,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
     </main>
   </div>
 
-  <div class="foot">LabBoost v5.2.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
+  <div class="foot">LabBoost v5.2.1 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
 </div>
 
 <!-- confirm modal -->
@@ -792,7 +792,14 @@ function api(path, options) {
   options = options || {};
   var headers = { "X-LabBoost-Token": TOKEN };
   if (options.headers) for (var k in options.headers) headers[k] = options.headers[k];
-  return fetch(path, { method: options.method || "GET", headers: headers, body: options.body })
+  // v5.2.1: 8s timeout so a slow endpoint never spins forever.
+  // Long-running actions pass timeoutMs: 0 to opt out explicitly.
+  var timeoutMs = options.timeoutMs === undefined ? 8000 : options.timeoutMs;
+  var controller = (typeof AbortController !== "undefined" && timeoutMs > 0) ? new AbortController() : null;
+  var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
+  var fetchOptions = { method: options.method || "GET", headers: headers, body: options.body };
+  if (controller) fetchOptions.signal = controller.signal;
+  return fetch(path, fetchOptions)
     .then(function (resp) {
       return resp.text().then(function (text) {
         var data = null;
@@ -804,11 +811,22 @@ function api(path, options) {
         if (data == null) throw new Error("后端返回了无法解析的内容");
         return data;
       });
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") {
+        throw new Error("请求超时（8 秒）：" + path + "，后端可能正忙，请稍后重试");
+      }
+      throw err;
+    }).then(function (data) {
+      if (timer) clearTimeout(timer);
+      return data;
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      throw err;
     });
 }
 function postAction(payload) {
   return api("/api/action", {
-    method: "POST",
+    method: "POST", timeoutMs: 0,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
@@ -990,6 +1008,11 @@ function loadStatus() {
     if (s && s.ok === false) throw new Error(s.message || "状态接口返回失败");
     hideSkeleton();
     renderStatus(s || {});
+    if (!window.__labInitialStaggerDone) {
+      window.__labInitialStaggerDone = true;
+      setTimeout(function () { if (typeof loadScenarios === "function") loadScenarios(); }, 300);
+      setTimeout(function () { if (typeof loadNetwork === "function") loadNetwork(true); }, 800);
+    }
   }).catch(function (err) {
     statusFailCount++;
     hideSkeleton();
@@ -1947,6 +1970,8 @@ function mirrorLight(m) {
   var reachable = pick(m, ["reachable", "online", "ok"]);
   var ms = pick(m, ["latencyMs", "latency", "ms", "pingMs"]);
   if (circuit) return { cls: "red", text: "熔断中" };
+  if (truthy(pick(m, ["pending"])) || /pending/i.test(String(pick(m, ["state", "status"]) || "")))
+    return { cls: "yellow", text: "待测速" };
   if (reachable === false || ms === null || ms === undefined && /down|fail|error|unreachable/i.test(String(m.status || "")))
     return { cls: "red", text: "不可达" };
   if (ms !== undefined && Number(ms) > 300) return { cls: "yellow", text: num(ms) + " ms · 偏慢" };
@@ -2232,8 +2257,7 @@ cmdCommands.splice(2, 0,
   { label: "网络链路 / 代理 / 镜像全家桶", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnNetworkRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
   { label: "场景预设（极速课前 / 全栈开发 / 纯净清理）", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnScenariosRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
   { label: "开发环境就绪徽章", hint: "课程页", run: function () { gotoPage("courses"); } });
-loadNetwork();
-loadScenarios();
+/* v5.2.1: scenarios/network load staggered after first /api/status */
 
 </script>
 </body>

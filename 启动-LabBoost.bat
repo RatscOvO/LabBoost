@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v5.2.0
+title LabBoost v5.2.1
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%app\LabBoost.ps1"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if not exist "%PS_SCRIPT%" (echo [错误] 未找到 %PS_SCRIPT% & pause & exit /b 1)
 if not exist "%PS_EXE%" (echo [错误] 未找到 Windows PowerShell 5.1: %PS_EXE% & pause & exit /b 1)
-rem H12: 不信任预置 LABBOOST_PS_ARGS 环境变量；参数一律按白名单重建。
-rem 提权子进程用一次性令牌标记，父进程绝不因提权后退出码而重跑流水线。
+rem H12: never trust preset LABBOOST_PS_ARGS; rebuild args from whitelist.
+rem Elevated child uses a one-time token; parent never reruns pipeline.
 if /i "%~1"=="--labboost-elevated" goto elevated_entry
 set "PS_ARGS="
 :parse_args
@@ -109,8 +109,8 @@ shift
 goto parse_args
 
 :elevated_entry
-rem UAC 提权进程不继承父进程环境变量，参数改经 %TEMP% 一次性文件传递：
-rem 文件第一行是一次性令牌、第二行是白名单重建后的参数；读后立刻删除。
+rem UAC child does not inherit env vars; pass args via a temp file:
+rem Line 1 is the token, line 2 rebuilt args; delete right after read.
 if "%~2"=="" (echo [错误] 提权标记缺少令牌 & exit /b 3)
 if "%~3"=="" (echo [错误] 提权标记缺少参数文件 & exit /b 3)
 if not exist "%~3" (echo [错误] 提权参数文件不存在 & exit /b 3)
@@ -138,7 +138,7 @@ echo 正在请求管理员权限...
 "%PS_EXE%" -NoProfile -Command "try { $p = Start-Process -FilePath $env:LABBOOST_BAT -ArgumentList @('--labboost-elevated', $env:LABBOOST_ELEVATION_TOKEN, ('"' + $env:LABBOOST_ARG_FILE + '"')) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }"
 set "ELEVATED_RC=%errorlevel%"
 del /q "%LABBOOST_ARG_FILE%" >nul 2>&1
-rem 1223 = 用户取消 UAC；其余任何退出码（含 1/2）都原样返回，绝不重跑流水线。
+rem 1223 = UAC cancelled; return other exit codes as-is, never rerun.
 if "%ELEVATED_RC%"=="1223" goto uac_cancelled
 exit /b %ELEVATED_RC%
 
@@ -150,8 +150,8 @@ echo [提示] 降级为标准用户模式，机器级项目可能失败或跳过
 goto run_ps
 
 :run_ps
-rem 相对路径以脚本目录为基准；固定 Windows PowerShell 5.1，不用 pwsh 7。
-rem 幽灵模式例外：切到 TEMP 且不 pause，避免锁住目录句柄与自毁脚本竞争。
+rem Paths are relative to script dir; pin Windows PowerShell 5.1.
+rem Ghost mode: cd to TEMP, no pause, avoid locking the script dir.
 if defined LABBOOST_SELF_DESTRUCT (cd /d "%TEMP%") else (cd /d "%SCRIPT_DIR%")
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS%
 set "RC=%errorlevel%"

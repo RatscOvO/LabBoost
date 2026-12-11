@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.0 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
+﻿# LabBoost v5.2.1 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
 # -DryRun 只检查（与任何写模式组合直接拒绝）；-Auto 打印破坏清单并确认（-Yes 只跳过该确认）；
 # MEDIUM 需 -IncludeMedium，高风险修复需 -ConfirmHighRisk，环境清理需有选中目标或 -EnvironmentClean。
 # 退出码：0 成功；2 部分失败/残留/只检查发现问题；1 致命错误。

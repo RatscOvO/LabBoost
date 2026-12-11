@@ -1,6 +1,11 @@
-# LabBoost v5.2.0 — 机房极速工作站（本地 Web 控制台）
+# LabBoost v5.2.1 — 机房极速工作站（本地 Web 控制台）
 
 LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。
+
+## v5.2.1 热修（真机 P0）
+
+- **.bat 注释纯英文 ASCII**：修复中文 rem 注释被 cmd.exe 截断报错，所有 .bat 纯 CRLF。
+- **Web 控制台不再转圈**：`/api/status` 只读后台快照（CPU PerformanceCounter、内存/网络后台 Runspace 刷新），秒返；`/api/network` 无缓存时秒返“待测速”+注册表代理，不再同步测速堵死单线程服务；前端请求 8 秒超时、首屏错峰加载。
 
 ## v5.2.0 国内网络加速与旗舰体验
 
