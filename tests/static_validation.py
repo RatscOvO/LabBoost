@@ -5,6 +5,13 @@
 import argparse, json, re, sys
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("root", nargs="?", default=".", help="LabBoost 仓库根目录或便携包根目录")
 ap.add_argument("--portable", action="store_true", help="便携包验证模式（不要求 .github/workflows/ci.yml）")

@@ -20,6 +20,8 @@ jobs:
           .\tests\Test-LabBoostUnit.ps1
       - name: Python static validation (repo mode)
         shell: powershell
+        env:
+          PYTHONUTF8: "1"
         run: |
           if (Get-Command python -ErrorAction SilentlyContinue) {
             python .\tests\static_validation.py .
