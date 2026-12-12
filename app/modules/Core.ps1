@@ -689,21 +689,90 @@ function Test-LabReparsePoint {
     } catch { return $false }
 }
 
+function Get-LabSubjectAttributes {
+    # 严格解析 X.500 Subject DN（支持引号包裹含逗号值及转义），按字段名归类以便精确校验 CN/O 等身份字段。
+    param([string]$Subject)
+    $map = @{}
+    if ([string]::IsNullOrWhiteSpace($Subject)) { return $map }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $sb = New-Object System.Text.StringBuilder
+    $inQuote = $false
+    $escaped = $false
+    for ($i = 0; $i -lt $Subject.Length; $i++) {
+        $ch = $Subject[$i]
+        if ($escaped) {
+            [void]$sb.Append($ch)
+            $escaped = $false
+            continue
+        }
+        if ($ch -eq '\') {
+            $escaped = $true
+            continue
+        }
+        if ($ch -eq '"') {
+            $inQuote = -not $inQuote
+            continue
+        }
+        if ($ch -eq ',' -and -not $inQuote) {
+            $parts.Add($sb.ToString())
+            $sb.Length = 0
+            continue
+        }
+        [void]$sb.Append($ch)
+    }
+    if ($sb.Length -gt 0) { $parts.Add($sb.ToString()) }
+    foreach ($part in $parts) {
+        $trimmed = $part.Trim()
+        $eqIdx = $trimmed.IndexOf('=')
+        if ($eqIdx -le 0) { continue }
+        $k = $trimmed.Substring(0, $eqIdx).Trim().ToUpperInvariant()
+        $v = $trimmed.Substring($eqIdx + 1).Trim()
+        if (-not $map.ContainsKey($k)) {
+            $map[$k] = [System.Collections.Generic.List[string]]::new()
+        }
+        $map[$k].Add($v)
+    }
+    return $map
+}
+
 function Get-LabSignerCommonName {
     param([string]$Subject)
     if ([string]::IsNullOrWhiteSpace($Subject)) { return "" }
-    $m = [regex]::Match($Subject, '(?:^|,\s*)CN=([^,]+)')
-    if ($m.Success) { return $m.Groups[1].Value.Trim().Trim('"') }
-    return $Subject.Trim()
+    $attrs = Get-LabSubjectAttributes -Subject $Subject
+    if ($attrs.ContainsKey("CN") -and $attrs["CN"].Count -eq 1) {
+        return [string]$attrs["CN"][0]
+    }
+    return ""
 }
 
 function Test-LabExpectedPublisher {
     param([string]$Subject, [string[]]$ExpectedPublisherPatterns)
     if (-not $ExpectedPublisherPatterns -or $ExpectedPublisherPatterns.Count -eq 0) { return $true }
     if ([string]::IsNullOrWhiteSpace($Subject)) { return $false }
+    $attrs = Get-LabSubjectAttributes -Subject $Subject
     $cn = Get-LabSignerCommonName -Subject $Subject
     foreach ($pat in $ExpectedPublisherPatterns) {
-        if ($cn -match $pat -or $Subject -match $pat) { return $true }
+        if ([string]::IsNullOrWhiteSpace($pat)) { continue }
+        if ($pat.StartsWith("DN:", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $clauses = $pat.Substring(3).Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            if ($clauses.Count -eq 0) { continue }
+            $allMatch = $true
+            foreach ($clause in $clauses) {
+                $eqIdx = $clause.IndexOf('=')
+                if ($eqIdx -le 0) { $allMatch = $false; break }
+                $reqKey = $clause.Substring(0, $eqIdx).Trim().ToUpperInvariant()
+                $reqVal = $clause.Substring($eqIdx + 1).Trim()
+                if (-not $attrs.ContainsKey($reqKey) -or $attrs[$reqKey].Count -ne 1) {
+                    $allMatch = $false; break
+                }
+                if ($attrs[$reqKey][0] -ine $reqVal) {
+                    $allMatch = $false; break
+                }
+            }
+            if ($allMatch) { return $true }
+        } else {
+            if ($cn -and ($cn -match $pat)) { return $true }
+        }
     }
     return $false
 }

@@ -223,25 +223,52 @@ function Invoke-LabHomeworkPackager {
         [string]$Name = "",
         [string]$Experiment = "",
         [switch]$SyncUsb,
-        [switch]$NonInteractive
+        [switch]$NonInteractive,
+        [switch]$ReturnDetails,
+        [string]$UsbRootOverride = ""
     )
+
+    $detail = [PSCustomObject]@{
+        PackageOk     = $false
+        ZipPath       = ""
+        AddedCount    = 0
+        ExcludedCount = 0
+        FailedFiles   = @()
+        UsbRequested  = [bool]$SyncUsb
+        UsbStatus     = if ($SyncUsb) { "pending" } else { "not_requested" }
+        UsbPath       = ""
+        UsbMessage    = ""
+        Error         = ""
+    }
+    $finish = {
+        param([string]$Err = "")
+        if ($Err) { $detail.Error = $Err }
+        $script:LabLastHomeworkResult = $detail
+        if ($ReturnDetails) { return $detail }
+        if ($detail.PackageOk) { return $detail.ZipPath }
+        return $null
+    }
 
     Write-LabLog "下机交作业打包器（排除依赖/构建目录，按 学号-姓名-实验名_日期 打包到桌面）" "STEP"
 
     # 1. 交互选择项目目录并校验
     if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        if ($NonInteractive) {
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "项目目录为空")
+            return (& $finish "作业源目录不能为空")
+        }
         $SourceDir = Read-Host "   请拖入或粘贴要交作业的项目文件夹路径（直接回车取消）"
         if ([string]::IsNullOrWhiteSpace($SourceDir)) {
             Write-LabLog "已取消作业打包" "INFO"
             [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Skipped" -Reason "用户取消，未选择项目目录")
-            return $null
+            return (& $finish "用户取消，未选择项目目录")
         }
     }
     $SourceDir = $SourceDir.Trim().Trim('"')
     if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
         Write-LabLog "项目目录不存在或不是文件夹: $SourceDir" "ERROR"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "项目目录不存在或不是文件夹：$SourceDir")
-        return $null
+        return (& $finish "项目目录不存在或不是文件夹：$SourceDir")
     }
     $rootFull = [System.IO.Path]::GetFullPath($SourceDir)
     $rootPrefix = if ($rootFull.EndsWith("\")) { $rootFull } else { $rootFull + "\" }
@@ -287,7 +314,7 @@ function Invoke-LabHomeworkPackager {
         if ($f.Required -and [string]::IsNullOrWhiteSpace($value)) {
             Write-LabLog "$($f.Label)不能为空，已取消作业打包" "ERROR"
             [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "$($f.Label)为空，未打包")
-            return $null
+            return (& $finish "$($f.Label)不能为空")
         }
         $info[$f.Key] = $value
     }
@@ -324,7 +351,7 @@ function Invoke-LabHomeworkPackager {
     if ([string]::IsNullOrWhiteSpace($idPart) -or [string]::IsNullOrWhiteSpace($namePart)) {
         Write-LabLog "学号/姓名清洗后为空（可能全是非法字符），已取消作业打包" "ERROR"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "学号/姓名含非法字符，清洗后为空")
-        return $null
+        return (& $finish "学号/姓名含非法字符，清洗后为空")
     }
     if ([string]::IsNullOrWhiteSpace($expPart)) { $expPart = & $cleanNamePart $projLeaf }
     if ([string]::IsNullOrWhiteSpace($expPart)) { $expPart = "作业" }
@@ -336,7 +363,7 @@ function Invoke-LabHomeworkPackager {
     if ([string]::IsNullOrWhiteSpace($OutputDir) -or -not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
         Write-LabLog "桌面目录不存在，无法输出作业包: $OutputDir" "ERROR"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "桌面目录不存在：$OutputDir")
-        return $null
+        return (& $finish "桌面目录不存在：$OutputDir")
     }
     $getUniqueZipPath = {
         param([string]$Dir, [string]$Base)
@@ -371,7 +398,7 @@ function Invoke-LabHomeworkPackager {
     if ($toPack.Count -eq 0) {
         Write-LabLog "项目目录中没有可打包文件（排除依赖/构建目录后为空）: $rootFull" "ERROR"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "排除 .git/node_modules/bin/obj/build/dist/__pycache__/.venv/.vs 后无可打包文件：$rootFull")
-        return $null
+        return (& $finish "项目目录中没有可打包文件（排除构建/依赖目录后为空）")
     }
 
     # 5. System.IO.Compression 逐文件写入，条目为相对路径（正斜杠）
@@ -412,8 +439,9 @@ function Invoke-LabHomeworkPackager {
         if ($addedCount -eq 0) {
             Write-LabLog "全部文件均打包失败（可能被占用/无权限），未生成作业包。首个失败: $($failedFiles | Select-Object -First 1)" "ERROR"
             [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "全部 $($failedFiles.Count) 个文件打包失败，首个：$($failedFiles | Select-Object -First 1)")
+            return (& $finish "全部 $($failedFiles.Count) 个文件打包失败")
         }
-        return $null
+        return (& $finish "创建 ZIP 压缩包失败")
     }
 
     # 复查条目数与文件大小
@@ -427,8 +455,14 @@ function Invoke-LabHomeworkPackager {
     } catch {
         Write-LabLog "作业包复查失败，请勿直接提交该文件: $($_.Exception.Message)" "ERROR"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业打包" -Status "Failed" -Reason "ZIP 复查失败：$zipPath；$($_.Exception.Message)")
-        return $null
+        return (& $finish "作业包复查失败：$($_.Exception.Message)")
     }
+
+    $detail.PackageOk = $true
+    $detail.ZipPath = $zipPath
+    $detail.AddedCount = $addedCount
+    $detail.ExcludedCount = $excludedCount
+    $detail.FailedFiles = @($failedFiles)
 
     $sizeKB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
     if ($failedFiles.Count -gt 0) {
@@ -441,11 +475,46 @@ function Invoke-LabHomeworkPackager {
     Write-LabLog "作业包路径: $zipPath" "OK"
 
     # 6. 检测可移动盘，询问一键同步复制（同名加序号，不覆盖 U 盘已有文件）
+    if ($NonInteractive -and -not $SyncUsb) {
+        $detail.UsbStatus = "not_requested"
+        $detail.UsbMessage = "未请求同步到 U 盘，作业包已保存在桌面"
+        return (& $finish)
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($UsbRootOverride)) {
+        try {
+            if (-not (Test-Path -LiteralPath $UsbRootOverride -PathType Container)) {
+                throw "目标 U 盘目录不存在或不可访问：$UsbRootOverride"
+            }
+            $usbZipPath = & $getUniqueZipPath $UsbRootOverride $baseName
+            Copy-Item -LiteralPath $zipPath -Destination $usbZipPath -ErrorAction Stop
+            if ((Get-Item -LiteralPath $usbZipPath).Length -ne (Get-Item -LiteralPath $zipPath).Length) {
+                throw "复制后文件大小不一致"
+            }
+            $detail.UsbStatus = "copied"
+            $detail.UsbPath = $usbZipPath
+            $detail.UsbMessage = "已同步复制到 U 盘：$usbZipPath"
+            Write-LabLog "已同步复制到 U 盘: $usbZipPath" "OK"
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Success" -Reason $usbZipPath)
+        } catch {
+            $detail.UsbStatus = "failed"
+            $detail.UsbMessage = "复制到 $UsbRootOverride 失败：$($_.Exception.Message)；桌面作业包完好：$zipPath"
+            Write-LabLog "同步到 U 盘失败（作业包仍在桌面 $zipPath）: $($_.Exception.Message)" "ERROR"
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason $detail.UsbMessage)
+        }
+        return (& $finish)
+    }
+
     $usbDisks = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" -ErrorAction SilentlyContinue |
         Where-Object { $_.DeviceID -match '^[A-Za-z]:$' -and (Test-Path -LiteralPath ($_.DeviceID + "\")) })
     if ($usbDisks.Count -eq 0) {
-        Write-LabLog "未检测到可移动 U 盘，作业包仅保存在桌面" "INFO"
-        return $zipPath
+        $detail.UsbStatus = if ($SyncUsb) { "no_usb" } else { "not_requested" }
+        $detail.UsbMessage = "未检测到可移动 U 盘，未能同步到 U 盘；作业包已保存在桌面：$zipPath"
+        Write-LabLog "未检测到可移动 U 盘，作业包仅保存在桌面" $(if ($SyncUsb) { "WARN" } else { "INFO" })
+        if ($SyncUsb) {
+            [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason $detail.UsbMessage)
+        }
+        return (& $finish)
     }
     Write-Host ""
     Write-Host "  检测到以下可移动 U 盘：" -ForegroundColor Cyan
@@ -472,15 +541,19 @@ function Invoke-LabHomeworkPackager {
         if ($pick -ge 1 -and $pick -le $usbDisks.Count) { $targetDisk = $usbDisks[$pick - 1] }
     }
     if (-not $targetDisk) {
+        $detail.UsbStatus = "skipped"
+        $detail.UsbMessage = "未同步到 U 盘，作业包保存在桌面：$zipPath"
         Write-LabLog "未同步到 U 盘，作业包保存在桌面: $zipPath" "INFO"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Skipped" -Reason "用户选择不同步，作业包在桌面：$zipPath")
-        return $zipPath
+        return (& $finish)
     }
     $usbRoot = $targetDisk.DeviceID + "\"
     if (-not (Test-IsRemovableDrivePath -TargetPath $usbRoot)) {
+        $detail.UsbStatus = "failed"
+        $detail.UsbMessage = "目标 $usbRoot 复查不是可移动盘，已取消同步；桌面作业包仍在：$zipPath"
         Write-LabLog "目标 $usbRoot 复查不是可移动盘，已取消同步（作业包仍在桌面）" "WARN"
-        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason "目标 $usbRoot 复查不是可移动盘，未同步")
-        return $zipPath
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason $detail.UsbMessage)
+        return (& $finish)
     }
     try {
         $usbZipPath = & $getUniqueZipPath $usbRoot $baseName
@@ -488,13 +561,18 @@ function Invoke-LabHomeworkPackager {
         if ((Get-Item -LiteralPath $usbZipPath).Length -ne (Get-Item -LiteralPath $zipPath).Length) {
             throw "复制后文件大小不一致"
         }
+        $detail.UsbStatus = "copied"
+        $detail.UsbPath = $usbZipPath
+        $detail.UsbMessage = "已同步复制到 U 盘：$usbZipPath"
         Write-LabLog "已同步复制到 U 盘: $usbZipPath" "OK"
         [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Success" -Reason $usbZipPath)
     } catch {
+        $detail.UsbStatus = "failed"
+        $detail.UsbMessage = "复制到 $usbRoot 失败：$($_.Exception.Message)；桌面作业包仍在：$zipPath"
         Write-LabLog "同步到 U 盘失败（作业包仍在桌面 $zipPath）: $($_.Exception.Message)" "ERROR"
-        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason "复制到 $usbRoot 失败：$($_.Exception.Message)；桌面作业包仍在：$zipPath")
+        [void](Add-LabItemResult -Category "下机交作业" -Name "作业同步到U盘" -Status "Failed" -Reason $detail.UsbMessage)
     }
-    return $zipPath
+    return (& $finish)
 }
 
 function Test-AllDownloadSourcesHealth {
@@ -619,6 +697,253 @@ function Test-CanRemoveRootFolderSafely {
     }
 }
 
+function Get-LabSelfDestructManifest {
+    # 可验证的 LabBoost 官方包内文件清单：
+    # OwnedFiles: 明确归属 LabBoost 的核心程序与脚本路径（相对包根目录）。
+    # BrandedFiles: 通用文件名，删除前必须校验文件内容包含 LabBoost 归属特征，否则视为用户文件跳过保留。
+    return @{
+        OwnedFiles = @(
+            "启动-LabBoost.bat",
+            "shortcuts\全自动一键运行.bat",
+            "shortcuts\幽灵模式-装完自动销毁.bat",
+            "shortcuts\一键导出最简便携包.bat",
+            "tools\Build-Portable.ps1",
+            "docs\CHANGELOG.md",
+            "app\LabBoost.ps1",
+            "app\config.json",
+            "app\config.json.bak",
+            "app\web\index.html",
+            "app\modules\Core.ps1",
+            "app\modules\Reliability.ps1",
+            "app\modules\MirrorDetect.ps1",
+            "app\modules\NetworkOpt.ps1",
+            "app\modules\SoftwareInstaller.ps1",
+            "app\modules\Diagnostics.ps1",
+            "app\modules\SystemOpt.ps1",
+            "app\modules\ComfortOpt.ps1",
+            "app\modules\LabToolkit.ps1",
+            "app\modules\BloatwarePurge.ps1",
+            "app\modules\DevProfiles.ps1",
+            "app\modules\SystemRepair.ps1",
+            "app\modules\SafeOptimize.ps1",
+            "app\modules\WebUI.ps1",
+            "tests\Test-LabBoostStatic.ps1",
+            "tests\static_validation.py",
+            "tests\Test-LabBoostUnit.ps1"
+        )
+        BrandedFiles = @(
+            @{ Rel = "README.md"; Pattern = 'LabBoost' },
+            @{ Rel = "LICENSE"; Pattern = 'MIT License' }
+        )
+        # 仅在 app\logs 内识别 LabBoost 生成的日志/报告/队列状态文件，绝不整目录递归删除 app\logs。
+        LogPatterns = @(
+            '^labboost_.*\.log$',
+            '^LabBoost_report_.*\.(txt|json|html)$',
+            '^web-task-.*$',
+            '^download-(status|circuit)\.json$',
+            '^network-settings\.json$',
+            '^imported-opt-profile\.json$'
+        )
+        # 按由深到浅的顺序仅尝试删除空目录（不带 /s，有任意个人文件或额外子目录即自动保留）。
+        CandidateEmptyDirs = @(
+            "app\modules",
+            "app\web",
+            "app\logs",
+            "app\cache",
+            "app",
+            "shortcuts",
+            "tools",
+            "docs",
+            "tests"
+        )
+    }
+}
+
+function Test-LabPathInGitWorkspace {
+    param([string]$TargetDir)
+    try {
+        $cur = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\')
+        while (-not [string]::IsNullOrWhiteSpace($cur)) {
+            if (Test-Path -LiteralPath (Join-Path $cur ".git")) { return $true }
+            $parent = Split-Path -Parent $cur
+            if ([string]::IsNullOrWhiteSpace($parent) -or $parent -ieq $cur) { break }
+            $cur = $parent
+        }
+    } catch {}
+    return $false
+}
+
+function Test-LabIsReparsePoint {
+    param([string]$TargetPath)
+    if ([string]::IsNullOrWhiteSpace($TargetPath) -or -not (Test-Path -LiteralPath $TargetPath)) { return $false }
+    try {
+        $attrs = (Get-Item -LiteralPath $TargetPath -Force -ErrorAction Stop).Attributes
+        return [bool]($attrs -band [System.IO.FileAttributes]::ReparsePoint)
+    } catch {
+        return $true
+    }
+}
+
+function Get-LabSelfDestructPlan {
+    # P0 防误删安全计划器：
+    # 默认拒绝 Git 工作区、保护目录、单文件混合工作目录、未知目录或含重解析点/链接的目录。
+    # 绝不生成整目录 rd /s /q 计划；仅基于可验证的包文件清单逐项规划，保留所有个人文件、LabProfile.zip 与无关文件。
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir
+    )
+    $plan = [PSCustomObject]@{
+        Allowed            = $false
+        RefusalReason      = ""
+        FullRoot           = ""
+        CanRemoveRootEmpty = $false
+        FilesToDelete      = [System.Collections.Generic.List[string]]::new()
+        DirsToRemoveIfEmpty = [System.Collections.Generic.List[string]]::new()
+        SkippedItems       = [System.Collections.Generic.List[object]]::new()
+    }
+    if ([string]::IsNullOrWhiteSpace($RootDir) -or -not (Test-Path -LiteralPath $RootDir -PathType Container)) {
+        $plan.RefusalReason = "目标目录不存在或不是有效文件夹：$RootDir"
+        return $plan
+    }
+    try {
+        $fullRoot = ([System.IO.Path]::GetFullPath($RootDir)).TrimEnd('\')
+    } catch {
+        $plan.RefusalReason = "无法解析目标目录完整路径：$($_.Exception.Message)"
+        return $plan
+    }
+    $plan.FullRoot = $fullRoot
+
+    # 1. 拒绝保护目录（盘符根目录、桌面、文档、下载、用户目录、系统目录、TEMP）
+    if (-not (Test-CanRemoveRootFolderSafely -RootDir $fullRoot)) {
+        $plan.RefusalReason = "目标目录属于系统/用户受保护根目录（$fullRoot），拒绝执行自动清理以防误删个人文件"
+        return $plan
+    }
+
+    # 2. 拒绝根目录本身为符号链接/Junction
+    if (Test-LabIsReparsePoint -TargetPath $fullRoot) {
+        $plan.RefusalReason = "目标目录本身是重解析点/符号链接（$fullRoot），拒绝执行自动清理"
+        return $plan
+    }
+
+    # 3. 拒绝 Git 工作区（目标目录或任意上级目录含 .git）
+    if (Test-LabPathInGitWorkspace -TargetDir $fullRoot) {
+        $plan.RefusalReason = "检测到目标位于 Git 工作区（存在 .git），默认拒绝自毁以保护源码仓库"
+        return $plan
+    }
+
+    # 4. 校验必须为完整目录版 LabBoost 结构，拒绝单文件混合目录或未知目录
+    $mainPs1 = Join-Path $fullRoot "app\LabBoost.ps1"
+    $cfgJson = Join-Path $fullRoot "app\config.json"
+    $batEntry = Join-Path $fullRoot "启动-LabBoost.bat"
+    if (-not (Test-Path -LiteralPath $mainPs1 -PathType Leaf) -or -not (Test-Path -LiteralPath $cfgJson -PathType Leaf)) {
+        $plan.RefusalReason = "未检测到完整的 LabBoost 目录版结构（缺少 app\LabBoost.ps1 或 app\config.json）；若是单文件便携版或混合工作目录，默认拒绝自动清理，请手动删除单文件脚本"
+        return $plan
+    }
+    if (-not (Test-Path -LiteralPath $batEntry -PathType Leaf)) {
+        $plan.RefusalReason = "缺少包根入口 启动-LabBoost.bat，无法确认目录归属，默认拒绝自动清理"
+        return $plan
+    }
+
+    $manifest = Get-LabSelfDestructManifest
+    # 5. 检查已知子目录是否存在重解析点/链接（任何链接直接中止，避免穿透）
+    foreach ($subDir in $manifest.CandidateEmptyDirs) {
+        $candDir = Join-Path $fullRoot $subDir
+        if (Test-Path -LiteralPath $candDir) {
+            if (Test-LabIsReparsePoint -TargetPath $candDir) {
+                $plan.RefusalReason = "子目录 $candDir 是重解析点/链接，已拒绝自毁以免误删链接目标"
+                return $plan
+            }
+        }
+    }
+    # 额外扫描根目录和 app/docs/shortcuts/tools/tests 一级子项是否含任意重解析点
+    foreach ($scanRoot in @($fullRoot, (Join-Path $fullRoot "app"), (Join-Path $fullRoot "docs"), (Join-Path $fullRoot "shortcuts"), (Join-Path $fullRoot "tools"), (Join-Path $fullRoot "tests"))) {
+        if (-not (Test-Path -LiteralPath $scanRoot -PathType Container)) { continue }
+        foreach ($child in @(Get-ChildItem -LiteralPath $scanRoot -Force -ErrorAction SilentlyContinue)) {
+            if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                $plan.RefusalReason = "检测到符号链接/重解析点（$($child.FullName)），已拒绝自毁以免穿透误删"
+                return $plan
+            }
+        }
+    }
+
+    $plannedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    # 6. 逐项加入可验证的包专有文件
+    foreach ($rel in $manifest.OwnedFiles) {
+        $fp = Join-Path $fullRoot $rel
+        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+            if (Test-LabIsReparsePoint -TargetPath $fp) {
+                $plan.RefusalReason = "目标文件 $fp 是重解析点/链接，已拒绝自毁"
+                return $plan
+            }
+            if ($plannedSet.Add($fp)) { $plan.FilesToDelete.Add($fp) }
+        }
+    }
+
+    # 7. 通用文件名（README.md / LICENSE）：必须验证内容归属特征才删除，否则视为用户文件跳过保留
+    foreach ($bf in $manifest.BrandedFiles) {
+        $fp = Join-Path $fullRoot $bf.Rel
+        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+            $belongs = $false
+            try {
+                $txt = [System.IO.File]::ReadAllText($fp, [System.Text.Encoding]::UTF8)
+                if ($txt -match $bf.Pattern) { $belongs = $true }
+            } catch {}
+            if ($belongs) {
+                if ($plannedSet.Add($fp)) { $plan.FilesToDelete.Add($fp) }
+            } else {
+                $plan.SkippedItems.Add([PSCustomObject]@{ Path = $fp; Reason = "文件内容未命中 LabBoost 归属特征，按用户文件保留" })
+            }
+        }
+    }
+
+    # 8. app\logs 中仅删除匹配 LabBoost 日志/报告命名规则的文件，其余未知文件一律保留
+    $logDir = Join-Path $fullRoot "app\logs"
+    if (Test-Path -LiteralPath $logDir -PathType Container) {
+        foreach ($lf in @(Get-ChildItem -LiteralPath $logDir -File -Force -ErrorAction SilentlyContinue)) {
+            $matched = $false
+            foreach ($lp in $manifest.LogPatterns) {
+                if ($lf.Name -match $lp) { $matched = $true; break }
+            }
+            if ($matched) {
+                if ($plannedSet.Add($lf.FullName)) { $plan.FilesToDelete.Add($lf.FullName) }
+            } else {
+                $plan.SkippedItems.Add([PSCustomObject]@{ Path = $lf.FullName; Reason = "非 LabBoost 日志文件，保留" })
+            }
+        }
+    }
+
+    # 9. 记录所有未在删除清单中的额外文件（含 app\LabProfile.zip、docs 下个人作业等）为显式保留
+    $rootPrefix = $fullRoot + "\"
+    foreach ($existing in @(Get-LabItemsUnderRoot -Root $fullRoot -FilesOnly)) {
+        if (-not $existing.FullName.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($plannedSet.Contains($existing.FullName)) { continue }
+        $alreadySkipped = $false
+        foreach ($sk in $plan.SkippedItems) {
+            if ($sk.Path -ieq $existing.FullName) { $alreadySkipped = $true; break }
+        }
+        if (-not $alreadySkipped) {
+            $reason = if ($existing.Name -ieq "LabProfile.zip") {
+                "个人配置胶囊（LabProfile.zip），明确保留"
+            } else {
+                "不在 LabBoost 包文件清单中（疑似个人/额外文件），跳过保留"
+            }
+            $plan.SkippedItems.Add([PSCustomObject]@{ Path = $existing.FullName; Reason = $reason })
+        }
+    }
+
+    # 10. 仅对已知子目录登记“空目录才删（不带 /s）”
+    foreach ($subDir in $manifest.CandidateEmptyDirs) {
+        $candDir = Join-Path $fullRoot $subDir
+        if (Test-Path -LiteralPath $candDir -PathType Container) {
+            $plan.DirsToRemoveIfEmpty.Add($candDir)
+        }
+    }
+    $plan.CanRemoveRootEmpty = ($plan.SkippedItems.Count -eq 0)
+    $plan.Allowed = $true
+    return $plan
+}
+
 function Confirm-LabSelfDestruct {
     param(
         [Parameter(Mandatory = $true)]
@@ -626,23 +951,33 @@ function Confirm-LabSelfDestruct {
         [bool]$KeepLog = $true
     )
 
+    $plan = Get-LabSelfDestructPlan -RootDir $RootDir
+    if (-not $plan.Allowed) {
+        Write-Host ""
+        Write-Host "  [X] 自毁安全护栏已拒绝：$($plan.RefusalReason)" -ForegroundColor Red
+        return $false
+    }
+
     Write-Host ""
     Write-Host "  ┌─ [WARN] 幽灵武装模式（装完自动销毁确认）" -ForegroundColor Red
     Write-Host "  └─" -ForegroundColor Red
     Write-Host "  开启本模式后，将先执行全自动流水线（HIGH 清理、校园网/DNS/Hosts 修改、" -ForegroundColor Yellow
     Write-Host "  软件下载安装、系统修复与优化；MEDIUM/高风险仍需各自开关），完成后：" -ForegroundColor Yellow
-    Write-Host "    1. 自动精准销毁 LabBoost 程序目录 app\、shortcuts\、tools\、docs\ 与启动入口" -ForegroundColor Yellow
+    Write-Host "    1. 仅按可验证的包文件清单逐项删除 $($plan.FilesToDelete.Count) 个 LabBoost 程序文件（绝不整目录递归删除）" -ForegroundColor Yellow
     if ($KeepLog) {
-        Write-Host "    日志与诊断报告会先复制到桌面 LabBoost_logs_*，不会随脚本一起丢失。" -ForegroundColor Green
+        Write-Host "    日志与诊断报告会先复制到桌面 LabBoost_logs_*，若备份失败将自动取消自毁。" -ForegroundColor Green
     } else {
         Write-Host "    警告：已选择不保留日志，失败原因将无法追溯。" -ForegroundColor Red
     }
-    Write-Host "    2. 若外层文件夹内无其他个人文件，将连同文件夹一起彻底删除" -ForegroundColor Yellow
-    Write-Host "    3. 安全护栏：绝不删除同目录下的任何其他课件、文档或无关文件" -ForegroundColor Green
+    Write-Host "    2. 仅当已知子目录和外层目录完全为空时才移除空目录" -ForegroundColor Yellow
+    Write-Host "    3. 安全护栏：已自动跳过并保留 $($plan.SkippedItems.Count) 个非清单/个人文件（绝不误删）" -ForegroundColor Green
     Write-Host ""
     Write-Host "  当前脚本位置: $RootDir" -ForegroundColor Cyan
-    if (Test-Path (Join-Path $RootDir "app\LabProfile.zip")) {
-        Write-Host "  注意：LabProfile.zip 不在自毁白名单中，会保留在原位置；如含个人配置请手动处理。" -ForegroundColor Yellow
+    foreach ($sk in ($plan.SkippedItems | Select-Object -First 8)) {
+        Write-Host "  [保留] $($sk.Path)（$($sk.Reason)）" -ForegroundColor Yellow
+    }
+    if ($plan.SkippedItems.Count -gt 8) {
+        Write-Host "  ... 另有 $($plan.SkippedItems.Count - 8) 个文件将保留。" -ForegroundColor Yellow
     }
 
     if (Test-IsRemovableDrivePath -TargetPath $RootDir) {
@@ -660,55 +995,76 @@ function Invoke-LabSelfDestruct {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [bool]$KeepLog = $true
+        [bool]$KeepLog = $true,
+        [switch]$PlanOnly,
+        [switch]$SimulateExecutor,
+        [string]$DesktopDirOverride = ""
     )
+
+    $plan = Get-LabSelfDestructPlan -RootDir $RootDir
+    if ($PlanOnly) { return $plan }
+    if (-not $plan.Allowed) {
+        Write-Host "  [X] 自毁安全护栏拒绝执行：$($plan.RefusalReason)" -ForegroundColor Red
+        return $false
+    }
+
     if ($KeepLog) {
         try {
-            $desktop = [Environment]::GetFolderPath("Desktop")
-            $preserveDir = Join-Path $desktop ("LabBoost_logs_" + (Get-Date -Format "yyyyMMdd_HHmmss"))
-            New-Item -ItemType Directory -Path $preserveDir -Force -ErrorAction Stop | Out-Null
-            $logDir = Join-Path $RootDir "app\logs"
-            if (Test-Path $logDir -PathType Container) {
-                Copy-Item -Path (Join-Path $logDir "*") -Destination $preserveDir -Recurse -Force -ErrorAction Stop
+            $desktop = if (-not [string]::IsNullOrWhiteSpace($DesktopDirOverride)) { $DesktopDirOverride } else { [Environment]::GetFolderPath("Desktop") }
+            if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) {
+                throw "日志保留目标目录不存在或不可访问：$desktop"
             }
-            if ($script:LabLogFile -and (Test-Path $script:LabLogFile)) {
+            $preserveDir = Join-Path $desktop ("LabBoost_logs_" + (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + [guid]::NewGuid().ToString("N").Substring(0, 4))
+            New-Item -ItemType Directory -Path $preserveDir -Force -ErrorAction Stop | Out-Null
+            $logDir = Join-Path $plan.FullRoot "app\logs"
+            if (Test-Path -LiteralPath $logDir -PathType Container) {
+                foreach ($item in @(Get-ChildItem -LiteralPath $logDir -Force -ErrorAction Stop)) {
+                    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $preserveDir $item.Name) -Recurse -Force -ErrorAction Stop
+                }
+            }
+            if ($script:LabLogFile -and (Test-Path -LiteralPath $script:LabLogFile -PathType Leaf)) {
                 Copy-Item -LiteralPath $script:LabLogFile -Destination $preserveDir -Force -ErrorAction SilentlyContinue
             }
-            Write-Host "  日志与诊断报告已保留到桌面：$preserveDir" -ForegroundColor Green
+            Write-Host "  日志与诊断报告已保留到：$preserveDir" -ForegroundColor Green
         } catch {
             Write-Host "  [X] 日志副本保存失败，已取消自毁以免证据丢失：$($_.Exception.Message)" -ForegroundColor Red
             return $false
         }
     }
 
-    $fullRoot = ([System.IO.Path]::GetFullPath($RootDir)).TrimEnd('\')
-    foreach ($dirName in @("app", "shortcuts", "tools", "docs", "tests")) {
-        $candidate = Join-Path $fullRoot $dirName
-        if (Test-Path $candidate) {
-            $attrs = (Get-Item -LiteralPath $candidate -Force).Attributes
-            if ($attrs -band [IO.FileAttributes]::ReparsePoint) {
-                Write-Host "  [X] $candidate 是重解析点/链接，已取消自毁以免误删目标目录。" -ForegroundColor Red
-                return $false
+    # 模拟执行器（用于隔离临时目录测试）：按计划逐项删除已知文件并仅移除空目录，不拉起 cmd.exe
+    if ($SimulateExecutor) {
+        $deletedFiles = [System.Collections.Generic.List[string]]::new()
+        $removedDirs = [System.Collections.Generic.List[string]]::new()
+        foreach ($fp in $plan.FilesToDelete) {
+            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                Remove-Item -LiteralPath $fp -Force -ErrorAction Stop
+                $deletedFiles.Add($fp)
             }
         }
+        foreach ($dp in $plan.DirsToRemoveIfEmpty) {
+            if (Test-Path -LiteralPath $dp -PathType Container) {
+                $rem = @(Get-ChildItem -LiteralPath $dp -Force -ErrorAction SilentlyContinue)
+                if ($rem.Count -eq 0) {
+                    Remove-Item -LiteralPath $dp -Force -ErrorAction SilentlyContinue
+                    if (-not (Test-Path -LiteralPath $dp)) { $removedDirs.Add($dp) }
+                }
+            }
+        }
+        if ($plan.CanRemoveRootEmpty -and (Test-Path -LiteralPath $plan.FullRoot -PathType Container)) {
+            $remRoot = @(Get-ChildItem -LiteralPath $plan.FullRoot -Force -ErrorAction SilentlyContinue)
+            if ($remRoot.Count -eq 0) {
+                Remove-Item -LiteralPath $plan.FullRoot -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $plan.FullRoot)) { $removedDirs.Add($plan.FullRoot) }
+            }
+        }
+        return [PSCustomObject]@{
+            Executed     = $true
+            Plan         = $plan
+            DeletedFiles = $deletedFiles.ToArray()
+            RemovedDirs  = $removedDirs.ToArray()
+        }
     }
-    $canRemoveRoot = Test-CanRemoveRootFolderSafely -RootDir $fullRoot
-
-    # 精准白名单：只删 LabBoost 自己的文件与子目录，绝不波及无关文件
-    $knownFiles = @(
-        "启动-LabBoost.bat",
-        "README.md",
-        "LICENSE",
-        ".gitignore"
-    )
-    $knownDirs = @(
-        "app",
-        "shortcuts",
-        "tools",
-        "docs",
-        "tests",
-        ".github"
-    )
 
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("@echo off")
@@ -716,22 +1072,20 @@ function Invoke-LabSelfDestruct {
     # 等待主 PowerShell 与外层 bat 完全退出并释放全部文件/目录句柄
     $lines.Add("ping -n 4 127.0.0.1 >nul")
 
-    foreach ($f in $knownFiles) {
-        $fp = Join-Path $fullRoot $f
+    foreach ($fp in $plan.FilesToDelete) {
         $lines.Add("if exist `"$fp`" del /f /q `"$fp`" >nul 2>&1")
     }
-    foreach ($d in $knownDirs) {
-        $dp = Join-Path $fullRoot $d
-        $lines.Add("if exist `"$dp`" rd /s /q `"$dp`" >nul 2>&1")
+    # 严禁对程序目录使用 rd /s /q！仅对空目录使用不带 /s 的 rd，物理保证任何个人文件都不会被删。
+    foreach ($dp in $plan.DirsToRemoveIfEmpty) {
+        $lines.Add("if exist `"$dp`" rd `"$dp`" >nul 2>&1")
     }
 
     # 顺带清理临时解压在 TEMP 里的 aria2
     $tmpAria = Join-Path $env:TEMP "labboost_aria2"
     $lines.Add("if exist `"$tmpAria`" rd /s /q `"$tmpAria`" >nul 2>&1")
 
-    # 仅当外层目录不在保护名单中时，使用不带 /s 的 rd（物理保证：仅目录完全为空时才删，有任何用户文件则保留！）
-    if ($canRemoveRoot) {
-        $lines.Add("if exist `"$fullRoot`" rd `"$fullRoot`" >nul 2>&1")
+    if ($plan.CanRemoveRootEmpty) {
+        $lines.Add("if exist `"$($plan.FullRoot)`" rd `"$($plan.FullRoot)`" >nul 2>&1")
     }
 
     # 清理脚本自身也彻底灰飞烟灭
@@ -748,7 +1102,7 @@ function Invoke-LabSelfDestruct {
     try { Set-Location -Path $env:TEMP } catch {}
 
     Write-Host ""
-    Write-Host "   幽灵自毁倒计时已触发！窗口即将关闭，约 3 秒后本脚本将从这台电脑彻底消失..." -ForegroundColor Magenta
+    Write-Host "   幽灵自毁倒计时已触发！窗口即将关闭，约 3 秒后将仅清理 LabBoost 清单文件（保留全部个人文件）..." -ForegroundColor Magenta
     Start-Sleep -Seconds 2
 
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c call `"$cleanupBat`"" -WindowStyle Hidden
@@ -770,62 +1124,64 @@ function Export-LabUserProfile {
         [string]$RootDir
     )
 
-    Write-LabLog "个人实训配置“时光胶囊”导出（VS Code配置/快捷键/代码片段 + Git配置 + PowerShell档案）" "STEP"
+    Write-LabLog "个人实训配置“时光胶囊”导出（按白名单过滤敏感项：VS Code 安全设置 + Git 非敏感配置）" "STEP"
 
     $stageDir = Join-Path $env:TEMP ("labboost_profile_exp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
     New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
     $collected = [System.Collections.Generic.List[string]]::new()
 
     try {
-        # 1. VS Code 用户配置
+        # 1. VS Code 用户配置：仅按白名单安全字段导出，绝不复制含代理密码/API Key/Token 的原始文件
         $vscUserDir = Join-Path $env:APPDATA "Code\User"
         $vscStage = Join-Path $stageDir "vscode_user"
-        foreach ($vf in @("settings.json", "keybindings.json")) {
-            $src = Join-Path $vscUserDir $vf
-            if (Test-Path $src -PathType Leaf) {
-                if (-not (Test-Path $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
-                Copy-Item -Path $src -Destination (Join-Path $vscStage $vf) -Force
-                $collected.Add("VS Code: $vf")
+        $settingsSrc = Join-Path $vscUserDir "settings.json"
+        if (Test-Path -LiteralPath $settingsSrc -PathType Leaf) {
+            if (Get-Command "Get-LabSafeVsCodeSettings" -ErrorAction SilentlyContinue) {
+                $safeRes = Get-LabSafeVsCodeSettings -SettingsPath $settingsSrc
+                if ($safeRes.ok -and $safeRes.kept -gt 0) {
+                    if (-not (Test-Path -LiteralPath $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
+                    [System.IO.File]::WriteAllText((Join-Path $vscStage "settings.json"),
+                        ($safeRes.data | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+                    $collected.Add("VS Code: settings.json（白名单保留 $($safeRes.kept) 项，跳过 $($safeRes.skipped) 项）")
+                }
             }
         }
-        $vscSnippets = Join-Path $vscUserDir "snippets"
-        if (Test-Path $vscSnippets -PathType Container) {
-            if (-not (Test-Path $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
-            Copy-Item -Path $vscSnippets -Destination (Join-Path $vscStage "snippets") -Recurse -Force
-            $collected.Add("VS Code: snippets/")
+        $kbSrc = Join-Path $vscUserDir "keybindings.json"
+        if (Test-Path -LiteralPath $kbSrc -PathType Leaf) {
+            $kbRaw = [System.IO.File]::ReadAllText($kbSrc, [System.Text.Encoding]::UTF8)
+            if ($kbRaw -notmatch '(?i)token|secret|password|apikey|credential|bearer') {
+                if (-not (Test-Path -LiteralPath $vscStage)) { New-Item -ItemType Directory -Path $vscStage -Force | Out-Null }
+                Copy-Item -LiteralPath $kbSrc -Destination (Join-Path $vscStage "keybindings.json") -Force
+                $collected.Add("VS Code: keybindings.json")
+            }
         }
 
-        # 2. Git 全局配置
-        $gitCfg = Join-Path $env:USERPROFILE ".gitconfig"
-        if (Test-Path $gitCfg -PathType Leaf) {
-            $gitStage = Join-Path $stageDir "git"
-            New-Item -ItemType Directory -Path $gitStage -Force | Out-Null
-            Copy-Item -Path $gitCfg -Destination (Join-Path $gitStage ".gitconfig") -Force
-            $collected.Add("Git: ~/.gitconfig")
-        }
-
-        # 3. PowerShell 5.1 & 7 个人档案
-        $psStage = Join-Path $stageDir "powershell"
-        $ps5Prof = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Microsoft.PowerShell_profile.ps1"
-        $ps7Prof = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "PowerShell\Microsoft.PowerShell_profile.ps1"
-        if (Test-Path $ps5Prof -PathType Leaf) {
-            if (-not (Test-Path $psStage)) { New-Item -ItemType Directory -Path $psStage -Force | Out-Null }
-            Copy-Item -Path $ps5Prof -Destination (Join-Path $psStage "ps5_profile.ps1") -Force
-            $collected.Add("PowerShell 5.1 Profile")
-        }
-        if (Test-Path $ps7Prof -PathType Leaf) {
-            if (-not (Test-Path $psStage)) { New-Item -ItemType Directory -Path $psStage -Force | Out-Null }
-            Copy-Item -Path $ps7Prof -Destination (Join-Path $psStage "ps7_profile.ps1") -Force
-            $collected.Add("PowerShell 7 Profile")
+        # 2. Git 非敏感白名单配置（绝不复制完整 .gitconfig，避免泄漏凭据或代理认证）
+        $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
+        if ($git) {
+            $gitLines = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in @(& $git.Source config --global --list 2>$null)) {
+                if ($line -match '(?i)token|password|credential|secret|auth|proxy') { continue }
+                if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=') {
+                    $gitLines.Add($line)
+                }
+            }
+            if ($gitLines.Count -gt 0) {
+                $gitStage = Join-Path $stageDir "git"
+                New-Item -ItemType Directory -Path $gitStage -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $gitStage "git-config.txt"), ($gitLines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+                $collected.Add("Git: 非敏感白名单配置（$($gitLines.Count) 项）")
+            }
         }
 
         if ($collected.Count -eq 0) {
-            Write-LabLog "未检测到可导出的个人配置（VS Code / Git / PowerShell 档案均为空）" "WARN"
+            Write-LabLog "未检测到可导出的白名单安全个人配置（VS Code / Git 均无命中项）" "WARN"
             return $false
         }
 
         # 写入清单元信息
         $meta = [ordered]@{
+            Schema     = "labboost.profile-capsule/2"
             ExportTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             Machine    = $env:COMPUTERNAME
             User       = $env:USERNAME
@@ -836,29 +1192,27 @@ function Export-LabUserProfile {
         [System.IO.File]::WriteAllText((Join-Path $stageDir "capsule_meta.json"), $metaJson, $utf8NoBom)
 
         $outZip = Join-Path $RootDir "LabProfile.zip"
-        if (Test-Path $outZip) { Remove-Item -Path $outZip -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force -ErrorAction SilentlyContinue }
         Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $outZip -Force
 
-        $kb = [math]::Round((Get-Item $outZip).Length / 1KB, 1)
-        Write-LabLog " 时光胶囊导出成功！共打包 $($collected.Count) 项个人配置 ($kb KB)：" "OK"
+        $kb = [math]::Round((Get-Item -LiteralPath $outZip).Length / 1KB, 1)
+        Write-LabLog " 时光胶囊导出成功！共打包 $($collected.Count) 项白名单安全配置 ($kb KB)：" "OK"
         foreach ($ci in $collected) { Write-Host "      [OK] $ci" -ForegroundColor Cyan }
         Write-LabLog "胶囊路径: $outZip" "OK"
 
-        # 若未运行在 U 盘，顺手同步一份到桌面方便拷走
         if (-not (Test-IsRemovableDrivePath -TargetPath $RootDir)) {
             $deskZip = Join-Path ([Environment]::GetFolderPath("Desktop")) "LabProfile.zip"
             if ($deskZip -ine $outZip) {
-                Copy-Item -Path $outZip -Destination $deskZip -Force -ErrorAction SilentlyContinue
+                Copy-Item -LiteralPath $outZip -Destination $deskZip -Force -ErrorAction SilentlyContinue
                 Write-LabLog "已同步拷贝一份至桌面方便带走: $deskZip" "INFO"
             }
         }
-        Write-LabLog "下次插上 U 盘跑一键全自动武装时，LabBoost 会自动识别并静默恢复你的全部个人配置！" "OK"
         return $true
     } catch {
         Write-LabLog "导出时光胶囊失败: $($_.Exception.Message)" "ERROR"
         return $false
     } finally {
-        if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -901,9 +1255,19 @@ function Import-LabUserProfile {
     $restored = 0
 
     try {
-        Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $checkArc = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+        try {
+            foreach ($entry in $checkArc.Entries) {
+                if ($entry.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or [System.IO.Path]::IsPathRooted($entry.FullName)) {
+                    Write-LabLog "胶囊包含不安全路径条目，已拒绝导入：$($entry.FullName)" "ERROR"
+                    return $false
+                }
+            }
+        } finally { $checkArc.Dispose() }
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $stageDir -Force
 
-        # 1. 恢复 VS Code 配置
+        # 1. 恢复 VS Code 配置（覆盖前自动备份原文件）
         $vscStage = Join-Path $stageDir "vscode_user"
         if (Test-Path $vscStage -PathType Container) {
             $vscUserDir = Join-Path $env:APPDATA "Code\User"
@@ -911,7 +1275,11 @@ function Import-LabUserProfile {
             foreach ($vf in @("settings.json", "keybindings.json")) {
                 $s = Join-Path $vscStage $vf
                 if (Test-Path $s -PathType Leaf) {
-                    Copy-Item -Path $s -Destination (Join-Path $vscUserDir $vf) -Force
+                    $dstFile = Join-Path $vscUserDir $vf
+                    if (Test-Path -LiteralPath $dstFile -PathType Leaf) {
+                        Copy-Item -LiteralPath $dstFile -Destination ($dstFile + ".bak-" + (Get-Date).ToString("yyyyMMddHHmmss")) -Force -ErrorAction SilentlyContinue
+                    }
+                    Copy-Item -LiteralPath $s -Destination $dstFile -Force
                     $restored++
                 }
             }
@@ -922,11 +1290,17 @@ function Import-LabUserProfile {
             }
         }
 
-        # 2. 恢复 Git 配置
-        $gitSrc = Join-Path $stageDir "git\.gitconfig"
-        if (Test-Path $gitSrc -PathType Leaf) {
-            Copy-Item -Path $gitSrc -Destination (Join-Path $env:USERPROFILE ".gitconfig") -Force
-            $restored++
+        # 2. 恢复 Git 非敏感白名单配置（兼容新版 git-config.txt）
+        $gitListSrc = Join-Path $stageDir "git\git-config.txt"
+        $gitExe = Get-Command "git.exe" -ErrorAction SilentlyContinue
+        if ($gitExe -and (Test-Path -LiteralPath $gitListSrc -PathType Leaf)) {
+            foreach ($line in @(Get-Content -LiteralPath $gitListSrc -Encoding UTF8)) {
+                if ($line -match '(?i)token|password|credential|secret|auth|proxy') { continue }
+                if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=(.+)$') {
+                    & $gitExe.Source config --global $Matches[1] $Matches[2] 2>$null
+                    $restored++
+                }
+            }
         }
 
         # 3. 恢复 PowerShell Profile
@@ -1476,7 +1850,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "5.2.1",
+        [string]$Version = "5.2.2",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )
@@ -1490,7 +1864,7 @@ function Export-LabLitePackage {
         "shortcuts\全自动一键运行.bat", "shortcuts\幽灵模式-装完自动销毁.bat", "shortcuts\一键导出最简便携包.bat",
         "tools\Build-Portable.ps1", "docs\CHANGELOG.md",
         "app\LabBoost.ps1", "app\config.json", "app\web\index.html",
-        "tests\Test-LabBoostStatic.ps1", "tests\static_validation.py"
+        "tests\Test-LabBoostStatic.ps1", "tests\static_validation.py", "tests\Test-LabBoostUnit.ps1"
     )
     $coreModules = @(
         "Core.ps1", "MirrorDetect.ps1", "NetworkOpt.ps1", "SoftwareInstaller.ps1",

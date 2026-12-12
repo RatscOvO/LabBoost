@@ -437,14 +437,14 @@ function Initialize-VsCodeConfigAndExtensions {
 function Get-LabExpectedPublishers {
     param([string]$Id)
     switch ($Id) {
-        "vcredist_x64" { return @('^Microsoft Corporation$') }
-        "vcredist_x86" { return @('^Microsoft Corporation$') }
-        "dotnet8_desktop" { return @('^Microsoft Corporation$', 'CN=\.NET,\s*O=Microsoft Corporation') }
-        "webview2" { return @('^Microsoft Corporation$') }
-        "vscode" { return @('^Microsoft Corporation$') }
+        "vcredist_x64" { return @('DN:CN=Microsoft Corporation;O=Microsoft Corporation') }
+        "vcredist_x86" { return @('DN:CN=Microsoft Corporation;O=Microsoft Corporation') }
+        "dotnet8_desktop" { return @('DN:CN=Microsoft Corporation;O=Microsoft Corporation', 'DN:CN=.NET;O=Microsoft Corporation') }
+        "webview2" { return @('DN:CN=Microsoft Corporation;O=Microsoft Corporation') }
+        "vscode" { return @('DN:CN=Microsoft Corporation;O=Microsoft Corporation') }
         # 7-Zip 官方安装包无 Authenticode 签名，不做发布者校验；信任锚是钉死版本 SHA256。
-        "git" { return @('Johannes Schindelin', 'Git for Windows') }
-        "everything" { return @('voidtools', 'David Carpenter') }
+        "git" { return @('DN:CN=Johannes Schindelin', 'DN:CN=Git for Windows', '^Johannes Schindelin$', '^Git for Windows$') }
+        "everything" { return @('^voidtools(?:\s+PTY\s+LTD)?$', '^David Carpenter$') }
         "snipaste" { return @('Snipaste') }
         default { return @() }
     }
