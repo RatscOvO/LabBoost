@@ -31,10 +31,14 @@ foreach ($module in $modules) {
 $pattern = "(?s)" + [regex]::Escape($moduleStart) + ".*?" + [regex]::Escape($moduleEnd)
 $moduleReplacement = $moduleText -join "`r`n"
 $main = [regex]::Replace($main, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $moduleReplacement }, 1)
+$webHtmlPath = Join-Path $RootDir "app\web\index.html"
+if (-not (Test-Path $webHtmlPath -PathType Leaf)) { throw "缺少必需文件：$webHtmlPath" }
+$webBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($webHtmlPath))
 $configJson = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
 $null = $configJson | ConvertFrom-Json
 $configBase64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($configJson))
 $configBlock = @"
+`$script:LabWebHtmlBase64 = "$webBase64"
 try {
     `$embeddedConfigJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$configBase64"))
     `$Config = `$embeddedConfigJson | ConvertFrom-Json
@@ -47,11 +51,6 @@ try {
 "@
 $pattern = "(?s)" + [regex]::Escape($configStart) + ".*?" + [regex]::Escape($configEnd)
 $main = [regex]::Replace($main, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $configBlock }, 1)
-$webHtmlPath = Join-Path $RootDir "app\web\index.html"
-if (-not (Test-Path $webHtmlPath -PathType Leaf)) { throw "缺少必需文件：$webHtmlPath" }
-$webBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($webHtmlPath))
-$main = $main.Replace("# === LABBOOST_MODULES_LOAD_START ===", "# === LABBOOST_MODULES_LOAD_START ===")
-$main = "`$script:LabWebHtmlBase64 = `"$webBase64`"`r`n" + $main
 $outputDir = Split-Path $OutputPath -Parent
 if ($outputDir -and -not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir -Force | Out-Null }
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)

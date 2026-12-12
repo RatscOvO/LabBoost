@@ -119,22 +119,23 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 
 ```text
 LabBoost\
-├── LabBoost.ps1
-├── Build-Portable.ps1
-├── config.json
+├── 启动-LabBoost.bat
 ├── README.md
-├── CHANGELOG.md
-├── 一键启动-机房武装神器.bat
-├── 全自动一键运行.bat
-├── 幽灵模式-装完自动销毁.bat
-├── 一键导出最简便携包.bat
-├── modules\  Core/Reliability/MirrorDetect/NetworkOpt/SoftwareInstaller/
-│             Diagnostics/SystemOpt/ComfortOpt/LabToolkit/BloatwarePurge/
-│             DevProfiles/SystemRepair/SafeOptimize
-├── tests\    Test-LabBoostStatic.ps1、static_validation.py
-├── cache\    自动生成
-├── logs\     自动生成：日志、备份、报告
-└── dist\     Build-Portable 生成单文件版
+├── LICENSE
+├── app\
+│   ├── LabBoost.ps1
+│   ├── config.json
+│   ├── web\index.html
+│   ├── modules\  Core/Reliability/MirrorDetect/NetworkOpt/SoftwareInstaller/
+│   │             Diagnostics/SystemOpt/ComfortOpt/LabToolkit/BloatwarePurge/
+│   │             DevProfiles/SystemRepair/SafeOptimize/WebUI
+│   ├── cache\    自动生成（离线安装包缓存）
+│   └── logs\     自动生成（日志、备份、报告）
+├── shortcuts\    全自动一键运行 / 幽灵模式 / 一键导出最简便携包
+├── tools\        Build-Portable.ps1（单文件便携版构建器）
+├── docs\         CHANGELOG.md（及历史文档归档）
+├── tests\        Test-LabBoostStatic.ps1、static_validation.py
+└── dist\         tools\Build-Portable.ps1 生成单文件版
 ```
 
 ## 局域网秒传
@@ -148,7 +149,7 @@ MIT License（见 `LICENSE`）。GitHub Actions（`.github/workflows/ci.yml`，w
 单文件版：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build-Portable.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\Build-Portable.ps1
 powershell -ExecutionPolicy Bypass -File .\dist\LabBoost-AllInOne.ps1 -DryRun
 ```
 

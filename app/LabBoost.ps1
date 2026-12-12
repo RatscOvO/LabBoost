@@ -21,6 +21,7 @@ $ErrorActionPreference="Continue"
 try{[Console]::InputEncoding=[Text.Encoding]::UTF8;[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8}catch{}
 $RootDir=Split-Path -Parent $MyInvocation.MyCommand.Path
 if([string]::IsNullOrWhiteSpace($RootDir)){$RootDir=(Get-Location).Path}
+$PackageRoot=if((Split-Path -Leaf $RootDir) -ieq "app"){Split-Path -Parent $RootDir}else{$RootDir}
 $ModulesDir=Join-Path $RootDir "modules";$ConfigPath=Join-Path $RootDir "config.json"
 # === LABBOOST_MODULES_LOAD_START ===
 try{

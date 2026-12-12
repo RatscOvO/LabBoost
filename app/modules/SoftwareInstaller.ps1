@@ -439,7 +439,7 @@ function Get-LabExpectedPublishers {
     switch ($Id) {
         "vcredist_x64" { return @('^Microsoft Corporation$') }
         "vcredist_x86" { return @('^Microsoft Corporation$') }
-        "dotnet8_desktop" { return @('^Microsoft Corporation$') }
+        "dotnet8_desktop" { return @('^Microsoft Corporation$', 'CN=\.NET,\s*O=Microsoft Corporation') }
         "webview2" { return @('^Microsoft Corporation$') }
         "vscode" { return @('^Microsoft Corporation$') }
         # 7-Zip 官方安装包无 Authenticode 签名，不做发布者校验；信任锚是钉死版本 SHA256。

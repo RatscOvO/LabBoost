@@ -1,7 +1,11 @@
 ﻿# LabBoost 静态测试：在 Windows PowerShell 5.1/7 中解析全部脚本并检查必需文件。
 [CmdletBinding()]
-param([string]$RootDir = (Split-Path -Parent $PSScriptRoot))
+param([string]$RootDir = "")
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($RootDir)) {
+    $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+    $RootDir = Split-Path -Parent $scriptDir
+}
 $required = @(
     "启动-LabBoost.bat", "README.md", "LICENSE", "docs\CHANGELOG.md", "tools\Build-Portable.ps1",
     "shortcuts\全自动一键运行.bat", "shortcuts\幽灵模式-装完自动销毁.bat", "shortcuts\一键导出最简便携包.bat",
