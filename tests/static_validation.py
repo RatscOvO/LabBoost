@@ -1,19 +1,35 @@
 #!/usr/bin/env python3
-"""LabBoost 跨平台静态验证：文件、JSON、版本、BOM/CRLF 与粗粒度括号平衡。"""
-import json, re, sys
+"""LabBoost 跨平台静态验证：文件、JSON、版本、BOM/CRLF、安全边界与粗粒度括号平衡。
+支持仓库模式（默认，检查 .github/workflows/ci.yml）和便携包模式（--portable，不要求 CI 文件）。
+"""
+import argparse, json, re, sys
 from pathlib import Path
-root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-required = ["启动-LabBoost.bat","README.md","LICENSE","docs/CHANGELOG.md","tools/Build-Portable.ps1",
-"shortcuts/全自动一键运行.bat","shortcuts/幽灵模式-装完自动销毁.bat","shortcuts/一键导出最简便携包.bat",
-"app/LabBoost.ps1","app/config.json","app/web/index.html",
-"app/modules/Core.ps1","app/modules/Reliability.ps1","app/modules/MirrorDetect.ps1","app/modules/NetworkOpt.ps1",
-"app/modules/SoftwareInstaller.ps1","app/modules/Diagnostics.ps1","app/modules/SystemOpt.ps1","app/modules/ComfortOpt.ps1",
-"app/modules/LabToolkit.ps1","app/modules/BloatwarePurge.ps1","app/modules/DevProfiles.ps1","app/modules/SystemRepair.ps1","app/modules/SafeOptimize.ps1","app/modules/WebUI.ps1",
-"tests/Test-LabBoostStatic.ps1","tests/static_validation.py","LICENSE",".github/workflows/ci.yml"]
-missing=[x for x in required if not (root/x).is_file()]
-if missing: raise SystemExit("缺少必需文件："+"、".join(missing))
-config=json.loads((root/"app/config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"]=="5.2.1"
+
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument("root", nargs="?", default=".", help="LabBoost 仓库根目录或便携包根目录")
+ap.add_argument("--portable", action="store_true", help="便携包验证模式（不要求 .github/workflows/ci.yml）")
+opts = ap.parse_args()
+root = Path(opts.root).resolve()
+
+required = [
+    "启动-LabBoost.bat", "README.md", "LICENSE", "docs/CHANGELOG.md", "tools/Build-Portable.ps1",
+    "shortcuts/全自动一键运行.bat", "shortcuts/幽灵模式-装完自动销毁.bat", "shortcuts/一键导出最简便携包.bat",
+    "app/LabBoost.ps1", "app/config.json", "app/web/index.html",
+    "app/modules/Core.ps1", "app/modules/Reliability.ps1", "app/modules/MirrorDetect.ps1",
+    "app/modules/NetworkOpt.ps1", "app/modules/SoftwareInstaller.ps1", "app/modules/Diagnostics.ps1",
+    "app/modules/SystemOpt.ps1", "app/modules/ComfortOpt.ps1", "app/modules/LabToolkit.ps1",
+    "app/modules/BloatwarePurge.ps1", "app/modules/DevProfiles.ps1", "app/modules/SystemRepair.ps1",
+    "app/modules/SafeOptimize.ps1", "app/modules/WebUI.ps1",
+    "tests/Test-LabBoostStatic.ps1", "tests/static_validation.py", "tests/Test-LabBoostUnit.ps1",
+]
+if not opts.portable:
+    required.append(".github/workflows/ci.yml")
+
+missing = [x for x in required if not (root / x).is_file()]
+if missing:
+    raise SystemExit("缺少必需文件：" + "、".join(missing))
+config = json.loads((root / "app/config.json").read_text(encoding="utf-8"))
+assert config["meta"]["version"] == "5.2.2"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -80,13 +96,13 @@ import re as _re
 assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
 bat = (root/"启动-LabBoost.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v5.2.1" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+assert "title LabBoost v5.2.2" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
 assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
 changelog = (root/"docs/CHANGELOG.md").read_text(encoding="utf-8")
-assert "## 5.2.1" in changelog and "## 5.2.0" in changelog and "## 5.1.0" in changelog and "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
+assert "## 5.2.2" in changelog and "## 5.2.1" in changelog and "## 5.2.0" in changelog and "## 5.1.0" in changelog and "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
 readme = (root/"README.md").read_text(encoding="utf-8")
-assert "v5.2.1" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
+assert "v5.2.2" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
 # v4.4.0 断言
 assert "CoursePreset" in main and "Invoke-LabCoursePreset" in dev and "coursePresets" in config
 assert "Invoke-LabHomeworkPackager" in toolkit and "[[WARN]" not in toolkit
@@ -104,7 +120,6 @@ html = (root/"app/web/index.html").read_text(encoding="utf-8")
 assert "#F4F7FB" in html and "backdrop-filter" in html and "X-LabBoost-Token" in html
 assert "http://" not in html.replace("http://127.0.0.1", "") and "https://" not in html, "前端不得引用外部资源"
 assert "--cli" in bat and "app\\LabBoost.ps1" in bat
-print("LabBoost Python 静态验证通过")
 
 # v5.2.1 断言
 for needle in ["Start-LabQueuedTasks", "web-task-status.json", "Test-LabProtectedProcess",
@@ -139,3 +154,16 @@ for _bat in [root/"启动-LabBoost.bat"] + list((root/"shortcuts").glob("*.bat")
         _s = _line.strip().lower()
         if _s.startswith("rem ") or _s == "rem" or _s.startswith("::"):
             assert all(ord(c) < 128 for c in _line), f"{_bat} 注释含非 ASCII: {_line}"
+
+# v5.2.2 稳定性、防误删与反馈一致性断言
+assert "Get-LabPlainTextTail" in webui and "Get-LabSafeVsCodeSettings" in webui and "Get-LabArmPlanSummary" in webui
+assert "Get-LabSelfDestructPlan" in toolkit and "Test-LabPathInGitWorkspace" in toolkit
+assert 'rd /s /q "`$dp"' not in toolkit and 'rd /s /q "$dp"' not in toolkit, "自毁脚本不得对程序目录执行 rd /s /q"
+assert "Get-LabSubjectAttributes" in core
+assert "DN:CN=.NET;O=Microsoft Corporation" in soft
+assert "jsBootNotice" in html and "apiViaXhr" in html and "eachNode" in html and "formatResultItems" in html and "formatHomeworkResult" in html
+assert ".querySelectorAll(" not in html.replace("root.querySelectorAll(", "").replace("document.querySelector(", ""), "前端残留未封装的 querySelectorAll"
+assert "NodeList" not in html
+
+mode_label = "便携包模式" if opts.portable else "仓库模式"
+print(f"LabBoost Python 静态验证通过（{mode_label}）")

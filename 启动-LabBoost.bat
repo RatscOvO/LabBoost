@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v5.2.1
+title LabBoost v5.2.2
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%app\LabBoost.ps1"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

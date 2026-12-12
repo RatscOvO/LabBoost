@@ -1,6 +1,13 @@
-# LabBoost v5.2.1 — 机房极速工作站（本地 Web 控制台）
+# LabBoost v5.2.2 — 机房极速工作站（本地 Web 控制台）
 
 LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。
+
+## v5.2.2 稳定性、兼容性与防误删加固
+
+- **Web 控制台 P0 根治（Windows PowerShell 5.1 实机复现）**：修复 PS 5.1 `Get-Content` 附带 ETS 属性（`PSDrive`/`PSProvider`）导致 `/api/status` 在 `ConvertTo-Json -Depth 8` 中序列化爆炸卡死；将 `/api/env` 改为并发探测、`/api/processes` 去除同步 CIM 阻塞、修复 `Stop-LabLanDrop` 误清监控缓存；前端先绑定全部本地交互再异步拉取数据，兼容无 `NodeList.forEach` / 无 `fetch`（自动回退 XHR）的旧机房浏览器，增加静态脚本启动兜底提示，并优化首屏渲染。
+- **P0 防误删个人文件**：幽灵模式取消整目录 `rd /s /q`，改为基于可验证包文件清单逐项删除 + 仅移除空目录（不带 `/s`）；默认拒绝 Git 工作区、受保护目录、单文件混合目录与含符号链接目录，明确保留 `app\LabProfile.zip`、无关 `README.md` 及用户作业文件；Web 一键武装确认弹窗按当前配置透明展示实际可能执行的改动。
+- **P1 反馈与校验一致**：`Leave-Clean` 校验外部命令退出码与执行后复查并逐项展示明细；作业打包与 U 盘同步分离反馈，失败时保留并提醒桌面路径；配置胶囊改为白名单安全字段导出；收紧 `.NET 8` / 微软安装包 X.500 证书 DN 身份精确校验（拒绝 `Microsoft Corporation Demo` 等伪造后缀）；工具链版本探测超时/异常不再误显示“已就绪”；对齐 `proxies`、`circuit`、`rateBps` 与“探测中/未知”状态展示。
+- **测试边界完善**：`tests/static_validation.py` 新增 `--portable` 便携包模式（仓库模式保留 CI 检查），`tests/Test-LabBoostStatic.ps1` 修复字面量标记检查并增补反例验证，新增 `tests/Test-LabBoostUnit.ps1` 覆盖全量安全与契约隔离单元测试。
 
 ## v5.2.1 热修（真机 P0）
 

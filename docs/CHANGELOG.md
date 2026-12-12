@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.2.2
+
+- 实机复现并根治 Windows PowerShell 5.1 下 Web 控制台 `/api/status` 卡死：新增 `Get-LabPlainTextTail` 以共享只读流返回纯字符串数组，消除 PS 5.1 `Get-Content` 附带 `PSDrive`/`PSProvider` ETS 属性触发 `ConvertTo-Json -Depth 8` 序列化爆炸；同时并发化 `/api/env`、移除 `/api/processes` 同步 CIM 慢查询、将 `PerformanceCounter` 初始化移入后台线程并修复 `Stop-LabLanDrop` 误清监控缓存。
+- Web 前端可靠性与旧浏览器兼容加固：添加默认可见静态脚本启动提示（核心绑定完成后隐藏）；彻底替换 `NodeList.forEach` 为 `eachNode` 循环；`api()` 支持无 `fetch` 时自动回退 `XMLHttpRequest` 并优化 403/超时/恢复提示；优先独立初始化全部本地交互再异步拉取接口；优化重度模糊与滚动条抖动。
+- P0 防误删个人文件：重构 `Get-LabSelfDestructPlan` / `Invoke-LabSelfDestruct`，默认拒绝 Git 工作区、受保护根目录、单文件混合工作目录与重解析点/链接；取消 `rd /s /q` 整目录递归删除，改为包文件清单逐项删除 + 仅删除空目录（不带 `/s`），确保 `app\LabProfile.zip`、用户作业、无关 `README.md` 完好保留；日志备份失败时 fail-closed 中止；Web 一键武装确认弹窗动态展示当前配置将执行的项目。
+- P1 反馈与校验一致：`Invoke-LabLeaveClean` 对齐 `.crdownload/.tmp/.part` 文案、校验外部命令退出码与执行后复查、失败绝不记整体 Success，前端 `reportResult` 完整渲染顶层 `items` 逐项明细；作业打包与 U 盘复制结果分离反馈，失败时高亮提醒桌面路径；配置胶囊（Web 与 CLI）改为白名单安全字段与安全模板扩展名导出；`Get-LabSubjectAttributes` + `Test-LabExpectedPublisher` 严格校验证书 X.500 DN 字段（拒绝 `Microsoft Corporation Demo` 等组织名伪造）；环境探测超时/异常绝不显示“已就绪”；对齐 `proxies`、`circuit`、`rateBps` 与“探测中/未知”状态展示。
+- 测试与 CI 加固：`tests/static_validation.py` 新增 `--portable` 便携包校验模式并将通过提示移至末尾；`tests/Test-LabBoostStatic.ps1` 修复双引号 `$CoursePreset`/`$Cli` 展开为空串漏洞并增加反例检查；新增 `tests/Test-LabBoostUnit.ps1` 隔离单元测试并接入 GitHub Actions CI。
+
 ## 5.2.1
 
 - 热修真机 P0：所有 .bat 的 rem/:: 注释改为纯英文 ASCII 且纯 CRLF，修复 cmd.exe 截断中文注释报错。

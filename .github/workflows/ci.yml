@@ -17,10 +17,17 @@ jobs:
         run: |
           $PSVersionTable.PSVersion
           .\tests\Test-LabBoostStatic.ps1
+          .\tests\Test-LabBoostUnit.ps1
+      - name: Python static validation (repo mode)
+        shell: powershell
+        run: |
+          if (Get-Command python -ErrorAction SilentlyContinue) {
+            python .\tests\static_validation.py .
+          }
       - name: Build portable and parse
         shell: powershell
         run: |
-          .\Build-Portable.ps1
+          .\tools\Build-Portable.ps1
           $tokens = $null; $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\dist\LabBoost-AllInOne.ps1).Path, [ref]$tokens, [ref]$errors)
           if ($errors -and $errors.Count -gt 0) { exit 1 }

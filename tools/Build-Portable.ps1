@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.1 单文件便携包构建器（tools/ 下，默认包根为上级目录）：合并模块并内嵌 config.json，不复制第三方代码。
+﻿# LabBoost v5.2.2 单文件便携包构建器（tools/ 下，默认包根为上级目录）：合并模块并明文内嵌 HTML/config.json，避免 Base64 触发杀软混淆误报。
 [CmdletBinding()]
 param(
     [string]$RootDir = "",
@@ -33,22 +33,31 @@ $moduleReplacement = $moduleText -join "`r`n"
 $main = [regex]::Replace($main, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $moduleReplacement }, 1)
 $webHtmlPath = Join-Path $RootDir "app\web\index.html"
 if (-not (Test-Path $webHtmlPath -PathType Leaf)) { throw "缺少必需文件：$webHtmlPath" }
-$webBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($webHtmlPath))
+$webHtmlText = [System.IO.File]::ReadAllText($webHtmlPath, [System.Text.Encoding]::UTF8)
 $configJson = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
 $null = $configJson | ConvertFrom-Json
-$configBase64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($configJson))
-$configBlock = @"
-`$script:LabWebHtmlBase64 = "$webBase64"
-try {
-    `$embeddedConfigJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$configBase64"))
-    `$Config = `$embeddedConfigJson | ConvertFrom-Json
-    `$check = Test-LabConfigObject -Candidate `$Config
-    if (-not `$check.Valid) { throw ("内嵌配置校验失败：" + (`$check.Errors -join "；")) }
-} catch {
-    Write-Host "  [X] `$(`$_.Exception.Message)" -ForegroundColor Red
-    exit 1
-}
-"@
+# 使用原生明文单引号 Here-String 内嵌 HTML 与配置（比 Base64 更透明且显著降低安全软件误报）
+$sq = [string][char]39
+$hsOpen = "@" + $sq
+$hsClose = $sq + "@"
+if ($webHtmlText -match ("(?m)^" + $hsClose)) { throw "index.html 包含不支持的行首单引号 Here-String 结束序列，无法安全明文内嵌" }
+if ($configJson -match ("(?m)^" + $hsClose)) { throw "config.json 包含不支持的行首单引号 Here-String 结束序列，无法安全明文内嵌" }
+$configBlock = @(
+    "`$script:LabWebHtmlText = $hsOpen",
+    $webHtmlText,
+    $hsClose,
+    "try {",
+    "    `$embeddedConfigJson = $hsOpen",
+    $configJson,
+    $hsClose,
+    "    `$Config = `$embeddedConfigJson | ConvertFrom-Json",
+    "    `$check = Test-LabConfigObject -Candidate `$Config",
+    '    if (-not $check.Valid) { throw ("内嵌配置校验失败：" + ($check.Errors -join "；")) }',
+    "} catch {",
+    '    Write-Host "  [X] $($_.Exception.Message)" -ForegroundColor Red',
+    "    exit 1",
+    "}"
+) -join "`r`n"
 $pattern = "(?s)" + [regex]::Escape($configStart) + ".*?" + [regex]::Escape($configEnd)
 $main = [regex]::Replace($main, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $configBlock }, 1)
 $outputDir = Split-Path $OutputPath -Parent
