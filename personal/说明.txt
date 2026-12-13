@@ -1,0 +1,10 @@
+LabBoost · 宁宁薄荷  /  个人主题包
+完整解压后可直接使用原有 LabBoost 和 lab.sh。Looks.html 可离线预览主题。
+Windows 桌面图标可选。将整个文件夹移到固定位置，双击 Windows.cmd 创建快捷方式。删除快捷方式即可取消。移动目录后请先删除旧快捷方式再创建。
+Linux 在解压目录以普通用户运行 bash Linux.sh，会复制 lab.sh 和图标至 ~/.local/share/labboost-nene 并添加 ~/.local/share/applications/labboost-nene.desktop。删除上述入口和副本可取消。
+图标也可单独使用 Nene.ico 和 Nene.png。网页首次进入使用宁宁薄荷，已有主题偏好可在右上角手动切换。
+个人同人主题，基于用户提供的草薙宁宁图片制作，与原作官方无关联。Linux 终端与桌面美化仍须手动开启。
+
+新版实时工作台
+Windows 控制台各页共用状态栏。点实时灯展开 CPU、内存、网卡曲线。数据沿用后台轮询（通常 4 秒），虚拟网卡可能重复计数，不等于下载速度。读数过期或连接中断时会标注，旧数据仅供参考。在展开区可关闭宁宁提示。
+Linux 按 W 进入实时监控，按 C 打开命令工坊。详见上课前先看.txt。

@@ -47,6 +47,8 @@ for path in root.rglob("*.ps1"):
     # 粗粒度检查：去掉单/双引号字符串与行注释后统计括号；不替代 PowerShell Parser。
     # 单文件构建会明文内嵌 HTML 和 JSON，先跳过这两段 here-string。
     text = re.sub(r"(?ms)^\s*\$(?:script:LabWebHtmlText|embeddedConfigJson) = @'\r?\n.*?^'@\r?$", "", text)
+    # Ignore full-line comments before matching strings across module boundaries.
+    text = re.sub(r"(?m)^[ \t]*#.*$", "", text)
     stripped=re.sub(r"'(?:''|[^'])*'", "''", text)
     stripped=re.sub(r'"(?:`"|[^"])*"', '""', stripped)
     stripped=re.sub(r"(?m)#.*$", "", stripped)

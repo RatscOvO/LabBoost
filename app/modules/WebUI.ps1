@@ -160,6 +160,8 @@ function Initialize-LabWebMetricsCache {
             $cpuCounter = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
             [void]$cpuCounter.NextValue()
         } catch { $cpuCounter = $null }
+        $meterClock = [Diagnostics.Stopwatch]::StartNew()
+        $previous = @{}; $previousMs = 0
         $lastPing = [datetime]::MinValue
         $lastMem = [datetime]::MinValue
         try {
@@ -207,6 +209,31 @@ function Initialize-LabWebMetricsCache {
                         if ($ping) { try { $ping.Dispose() } catch {} }
                     }
                 }
+                # Delta per adapter: ignore the first sample, resets and removed interfaces.
+                try {
+                    $nowMs = $meterClock.ElapsedMilliseconds
+                    $elapsed = ($nowMs - $previousMs) / 1000.0
+                    $next = @{}
+                    $rx = 0.0; $tx = 0.0; $samples = 0
+                    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+                        if ($nic.OperationalStatus -ne 'Up' -or $nic.NetworkInterfaceType -eq 'Loopback') { continue }
+                        try {
+                            $io = $nic.GetIPStatistics()
+                            $pair = @([long]$io.BytesReceived, [long]$io.BytesSent)
+                            $next[$nic.Id] = $pair
+                            $old = $previous[$nic.Id]
+                            if ($old -and $elapsed -gt 0 -and $pair[0] -ge $old[0] -and $pair[1] -ge $old[1]) {
+                                $rx += $pair[0] - $old[0]
+                                $tx += $pair[1] - $old[1]
+                                $samples++
+                            }
+                        } catch {}
+                    }
+                    $previous = $next; $previousMs = $nowMs
+                    if ($samples -gt 0) {
+                        $Cache.flow = @{ down = [math]::Round($rx / $elapsed); up = [math]::Round($tx / $elapsed) }
+                    } else { $Cache.flow = $null }
+                } catch { $Cache.flow = $null }
                 $Cache.updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
                 Start-Sleep -Seconds 2
             }
@@ -288,6 +315,8 @@ function Get-LabWebMetrics {
         version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.4.0" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
+        flow = $cache.flow
+        sampleTime = $cache.updated
         memoryPercent = $memPct
         memoryUsedGB = $memUsed
         memoryTotalGB = $memTotal
@@ -2450,6 +2479,22 @@ function Start-LabWebUI {
                     continue
                 }
                 switch ($path) {
+                    "/api/studio" {
+                        if ($method -ne "POST" -or -not $context.Request.Headers["X-LabBoost-Token"]) {
+                            Send-LabWebJson $context 405 @{ok=$false;message="请从本机控制台开启"}; break
+                        }
+                        $studioRoot = Join-Path (Split-Path -Parent $RootDir) "studio"
+                        $node = Join-Path $studioRoot "runtime\node.exe"
+                        $entry = Join-Path $studioRoot "server.js"
+                        if (!(Test-Path -LiteralPath $entry -PathType Leaf) -or !(Test-Path -LiteralPath $node -PathType Leaf)) {
+                            Send-LabWebJson $context 404 @{ok=$false;message="请完整解压 Nene OS 便携包，或直接双击 Nene-OS.cmd"}; break
+                        }
+                        if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ne "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088") {
+                            Send-LabWebJson $context 409 @{ok=$false;message="运行环境校验失败，请重新解压"}; break
+                        }
+                        Start-Process -FilePath $node -WorkingDirectory $studioRoot -ArgumentList "server.js"
+                        Send-LabWebJson $context 200 @{ok=$true}
+                    }
                     "/api/status" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
                         Send-LabWebJson $context 200 (Get-LabWebMetrics -Config $Config -RootDir $RootDir -IsAdmin $IsAdmin)
