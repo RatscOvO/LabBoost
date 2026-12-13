@@ -5,7 +5,7 @@ const peers=new Map(),pending=new Map(),secret=location.hash.slice(1)||sessionSt
 if(!secret){document.querySelector('main').textContent='本机连接已过期，请重新运行启动-LabBoost.bat 并按 1。';throw Error('请用启动器打开页面')}
 sessionStorage.setItem('studio-token',secret);history.replaceState(null,'','/');
 const ws=new WebSocket('ws://'+location.host+'/link',secret);
-let seq=0,current=null,page='shell',busy=0,local={},lastAction=Date.now(),toastTimer,follow=false,transferring=false;
+let seq=0,current=null,page='home',busy=0,local={},lastAction=Date.now(),toastTimer,follow=false,transferring=false;
 function say(msg,mood='happy'){$('pet').dataset.mood=mood;$('bubble').textContent=msg;lastAction=Date.now()}
 function notify(msg,error=false){
  clearTimeout(toastTimer);$('toast').textContent=msg;$('toast').hidden=false;
@@ -37,7 +37,7 @@ ws.onmessage=e=>{
 ws.onclose=()=>{
  for(const t of pending.values()){clearTimeout(t.timer);t.reject(Error('连接已关闭'))}pending.clear();
  for(const p of peers.values())removePeer(p);
- $('island').textContent='已离线 · 请用启动器重新打开';notify('本机服务已断开',true)
+ updateHome();$('island').textContent='已离线 · 请用启动器重新打开';notify('本机服务已断开',true)
 };
 function card(title,stats,p){
  const el=document.createElement(p?'button':'div');el.className='card'+(p&&current===p?' sel':'');
@@ -64,10 +64,46 @@ function card(title,stats,p){
  }
  if(p)el.onclick=()=>{if(p!==current)select(p)};return el
 }
+function updateHome(){
+ const now=new Date(),h=now.getHours();
+ const period=h<5||h>=19?'night':h<8?'dawn':h<17?'day':'sunset';
+ document.body.dataset.scene=$('scene').value==='auto'?period:$('scene').value;
+ $('day').textContent=now.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'　 /　 NENE OS';
+ const greeting=h<5?'夜深了':h<11?'早上好':h<14?'中午好':h<18?'下午好':'晚上好';
+ $('hello').textContent=greeting+'，'+(current?'继续实训吧':'准备好了吗？');
+ const lost=ws.readyState>=2;
+ $('tip').textContent=lost?'本机服务已断开，请重新启动工作台。':
+ ws.readyState===0?'正在连接本机服务…':busy?'正在处理 '+busy+' 项任务，点顶部状态条查看记录。':
+ current?.error?'暂时读不到 '+current.title+' 的状态，请检查连接。':
+ current?.data?.mem>=90||current?.data?.cpu>=95?current.title+' 负载较高，记得先保存作业。':
+ current?'已选中 '+current.title+'，我陪你一起检查实验环境。':
+ '在 Linux 中运行 ip -br a 查看地址，再连接虚拟机。';
+ $('first').textContent=current?'进入终端 →':'＋ 连接虚拟机';
+ $('add').disabled=$('first').disabled=lost;
+}
+function latest(){
+ const box=$('latest');box.replaceChildren();
+ if(!activities.length)box.textContent='连接、传输和任务记录会显示在这里。';
+ for(const item of activities.slice(0,3)){
+  const line=document.createElement('div');
+  line.textContent=item.at+'　'+item.title+' · '+item.action;
+  box.append(line)
+ }
+}
+$('scene').onchange=updateHome;
+setInterval(updateHome,30000);
+click('resume',()=>$('recent').click());
+click('more',()=>$('island').click());
+click('sendKit',()=>{if(!current){tab('shell');return login()}tab('shell');$('kit').click()});
+for(const b of all('[data-open]'))b.onclick=guarded(()=>{
+ if(!current&&b.dataset.open!=='ai'){tab(b.dataset.open);return login()}
+ tab(b.dataset.open)
+});
+latest();
 function render(){
- $('welcome').hidden=!!peers.size;
+ updateHome();
  $('fleet').replaceChildren(...($('showLocal').checked?[card(local.name||'Windows · 本机',local)]:[]),...[...peers.values()].map(p=>card(p.title,p.data||{},p)));
- $('island').textContent=busy?'●  '+busy+' 项任务执行中':'●  '+peers.size+' 台虚拟机在线　·　'+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+ $('island').textContent=ws.readyState>=2?'已离线 · 重新启动工作台':ws.readyState===0?'连接本机中…':busy?'●  '+busy+' 项任务执行中':'●  '+peers.size+' 台虚拟机在线　·　'+new Date().toLocaleTimeString('zh-CN',{hour12:false});
  $('bye').hidden=!current;
 }
 function stopFollow(){follow=false;$('follow').textContent='持续刷新'}
@@ -82,6 +118,10 @@ function select(p){
 }
 function tab(name){
  page=name;stopFollow();
+ document.body.dataset.page=name;
+ $('vmTarget').hidden=name==='pool';if(name==='pool')refreshPool();
+ $('desk').hidden=name!=='home';
+ document.querySelector('article').hidden=name==='home';
  for(const b of all('[data-tab]')){$(b.dataset.tab).hidden=b.dataset.tab!==page;b.classList.toggle('active',b.dataset.tab===page)}
  if(page==='files'&&current)guarded(()=>list(current,current.dir||'.'))();
  if(page==='network'&&current)$('interfaces').click();
@@ -116,7 +156,7 @@ function login(record){if(peers.size>=8)throw Error('最多 8 台虚拟机');log
  $('alias').value=record?.alias||'';
  if(record?.host){$('host').value=record.host;$('user').value=record.user;$('port').value=record.port}
  $('reason').textContent='';$('login').showModal()}
-click('add',login);click('first',login);click('cancel',()=>$('login').close());
+click('add',login);click('first',()=>current?tab('shell'):login());click('cancel',()=>$('login').close());
 $('login').onclose=()=>{loginVersion++;$('password').value='';$('key').value=''};
 $('join').onsubmit=async e=>{
  e.preventDefault();$('enter').disabled=true;$('reason').textContent='读取指纹中…';
@@ -202,7 +242,12 @@ async function list(p,path){
   b.textContent=(f.dir?'▸　':f.file?'↓　':'·　')+f.name+(f.file?'　'+(f.size/1024).toFixed(1)+' KiB':'');
   b.disabled=!f.file&&!f.dir;
   b.onclick=guarded(()=>f.dir?list(p,full):transfer(()=>download(p,full,f)));
-  $('listing').append(b)
+  if(window.nenePool&&f.file){
+   const line=document.createElement('div'),share=document.createElement('button');
+   line.className='row remoteShare';share.textContent='共享到池';
+   share.onclick=()=>{tab('pool');poolDo('remote',{id:p.id,path:full})};
+   line.append(b,share);$('listing').append(line)
+  }else $('listing').append(b)
  }
 }
 click('load',()=>list(selected(),$('path').value));
@@ -305,14 +350,14 @@ $('petBtn').onpointermove=e=>{
 };
 $('petBtn').onpointerup=()=>{if(drag&&!drag.moved)$('quick').hidden=!$('quick').hidden;drag=null};
 $('petBtn').onpointercancel=()=>drag=null;
-tab('shell');render();
+tab('home');render();
 function speed(p,n,began){
  const elapsed=Math.max(0.01,(performance.now()-began)/1000);
  $('rate').textContent=p.title+'　'+(n/1048576).toFixed(2)+' MiB　平均 '+(n/1048576/elapsed).toFixed(2)+' MiB/s'
 }
 function addEvent(title,action,detail=''){
  activities.unshift({title,action,detail:detail.slice(0,8192)+(detail.length>8192?'\n… 仅保留前 8192 字符':''),at:new Date().toLocaleTimeString('zh-CN',{hour12:false})});
- if(activities.length>40)activities.pop();
+ if(activities.length>40)activities.pop();latest();
  if($('activity').open)drawEvents();
 }
 function drawEvents(){
@@ -325,7 +370,7 @@ function drawEvents(){
   const detail=document.createElement('pre');detail.textContent=event.detail||event.action;row.append(detail);$('events').append(row)
  }
 }
-click('clearTasks',()=>{activities.length=0;$('results').replaceChildren();drawEvents()});
+click('clearTasks',()=>{activities.length=0;latest();$('results').replaceChildren();drawEvents()});
 click('closeLog',()=>$('activity').close());
 function drawRecent(){
  $('saved').replaceChildren();
@@ -353,3 +398,105 @@ click('kit',async()=>{
  if(current===p){$('sent').textContent=p.kit;$('sent').hidden=false}
  addEvent(p.title,'Linux 工具箱已发送',p.kit);notify('工具箱已发送')
 });
+
+// The isolated desktop bridge exposes pool actions only. Browser Studio stays local.
+let poolPending=false,lastFiles='',lastNetworks='',lastNearby='',poolReading=false;
+const poolBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
+async function poolDo(op,arg){
+ const control=['pause','resume','cancel'].includes(op);
+ if(poolPending&&!control)return;
+ if(!control)poolPending=true;
+ $('poolError').textContent='';
+ try{
+  if(op==='drop')await window.nenePool.drop(arg);else await window.nenePool.call(op,arg);
+  if(['create','join','leave'].includes(op)){
+   $('poolFind').value='';$('poolCode').value='';$('poolSecret').open=op==='create';
+   addEvent('共享池',({create:'已创建',join:'已加入',leave:'已退出'})[op])
+  }
+ }catch(e){$('poolError').textContent=e.message.replace(/^.*?Error: /,'')+'　请核对网络、共享码、系统时间和文件状态。'}
+ finally{if(!control)poolPending=false;refreshPool()}
+}
+function poolFiles(files){
+ const q=$('poolFind').value.trim().toLowerCase();
+ files=files.filter(f=>f.name.toLowerCase().includes(q));
+ $('poolTotal').textContent=files.length+' 个文件 · 去重后 '+poolBytes(files.reduce((n,f)=>n+f.size,0));
+ const marker=q+'|'+JSON.stringify(files);
+ if(lastFiles===marker)return;
+ lastFiles=marker;
+ const list=$('poolList');list.replaceChildren();
+ if(!files.length)list.textContent=q?'没有符合条件的文件。':'池里还没有文件，点「共享文件」放入第一份作业吧。';
+ for(const f of files){
+  const row=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('small'),btn=document.createElement('button');
+  row.className='row';name.textContent=f.name;name.title='SHA-256 '+f.id;
+  detail.textContent=poolBytes(f.size)+' · '+(f.mine?'我提供的':f.copies+' 个来源'+(f.localCache?' · 已预缓存':'')+(f.helpers?' · '+f.helpers+' 台缓存':''));
+  btn.textContent=f.mine?'停止共享':'下载';btn.onclick=()=>poolDo(f.mine?'remove':'download',f.id);
+  row.append(name,detail,btn);
+  if(f.saved&&!f.mine){
+   const relay=document.createElement('button');relay.textContent='接力共享';
+   relay.onclick=()=>{if(confirm('将已下载的「'+f.name+'」重新校验后共享给全池成员？即使原提供者停止共享，其他人仍可从你这里下载。'))poolDo('relay',f.id)};
+   row.append(relay)
+  }
+  list.append(row)
+ }
+}
+async function refreshPool(){
+ if(poolReading||!window.nenePool||page!=='pool')return;
+ poolReading=true;
+ try{
+  const s=await window.nenePool.call('state');
+  $('poolLobby').hidden=!!s.host;$('poolRoom').hidden=$('poolLeave').hidden=!s.host;
+  $('poolStatus').textContent=s.host?(s.online?s.count+' 台在线 · '+s.files.length+' 个文件':'房主暂时离线，正在重试'):'本地发现中';
+  $('poolToken').textContent=s.code||'';
+  if(!s.host){
+   const nets=JSON.stringify(s.addresses);
+   if(nets!==lastNetworks){
+    lastNetworks=nets;$('poolNic').replaceChildren(...s.addresses.map(a=>new Option(a.name+' · '+a.ip,a.ip)));
+    if(!s.addresses.length)$('poolNic').add(new Option('请先连接局域网',''))
+   }
+   const nearby=JSON.stringify(s.found);
+   if(nearby!==lastNearby){
+    lastNearby=nearby;
+    $('poolNearby').textContent=s.found.length?'发现共享池　':s.warning||'正在查找附近的共享池，也可以手动填写地址。';
+    for(const ip of s.found){const b=document.createElement('button');b.textContent=ip;b.onclick=()=>{$('poolIp').value=ip;$('poolCode').focus()};$('poolNearby').append(b)}
+   }
+   $('poolCreate').disabled=poolPending||!s.addresses.length;$('poolJoin').disabled=poolPending;return
+  }
+  $('poolAddress').textContent=(s.owner?'我是房主　':'房主　')+s.host;
+  $('poolSecret').hidden=!s.owner;$('poolWarm').checked=!!s.warm;
+  $('poolBytes').textContent=poolBytes(s.cached)+' / 32 MiB';
+  $('poolNotice').textContent=s.notice;$('poolTask').hidden=!s.job;
+  if(s.job){
+   const j=s.job,ratio=j.done/(j.total||1);
+   $('poolPause').hidden=!j.downloading;$('poolPause').textContent=j.paused?'继续':'暂停';
+   $('poolPause').disabled=!!j.paused&&!s.online;
+   const eta=j.eta==null?'':j.eta>60?Math.ceil(j.eta/60)+' 分钟':j.eta+' 秒';
+   const status=j.paused?j.reason:j.speed?poolBytes(j.speed)+'/s · 预计剩余 '+eta:'';
+   $('poolLabel').textContent=j.label+'　'+Math.floor(ratio*100)+'% · '+poolBytes(j.done)+' / '+poolBytes(j.total)+'　'+status;
+   $('poolProgress').value=ratio
+  }
+  poolFiles(s.files);
+  $('poolLeave').disabled=poolPending;
+  $('poolFolder').disabled=$('poolAdd').disabled=poolPending||!s.online;
+  for(const b of all('#poolList button'))b.disabled=poolPending||(!s.online&&b.textContent!=='停止共享')
+ }catch(e){$('poolError').textContent=e.message}finally{poolReading=false}
+}
+if(window.nenePool){
+ $('poolFind').oninput=refreshPool;
+ $('poolPause').onclick=()=>poolDo($('poolPause').textContent==='继续'?'resume':'pause');
+ $('poolTab').hidden=false;
+ $('poolFolder').onclick=()=>poolDo('folder');
+ const zone=$('poolDrop');
+ zone.ondragover=e=>{e.preventDefault();zone.classList.add('over')};
+ zone.ondragleave=()=>zone.classList.remove('over');
+ zone.ondrop=e=>{
+  e.preventDefault();zone.classList.remove('over');
+  if(poolPending){notify('先完成当前传输，再拖入文件',true);return}
+  poolDo('drop',Array.from(e.dataTransfer.files))
+ };
+ $('poolCreate').onclick=()=>poolDo('create',$('poolNic').value);
+ $('poolJoin').onclick=()=>poolDo('join',{ip:$('poolIp').value.trim(),code:$('poolCode').value.trim()});
+ $('poolLeave').onclick=()=>{if(confirm('退出将停止提供文件、清空内存缓存。房主退出将结束本次共享池。'))poolDo('leave')};
+ $('poolWarm').onchange=()=>poolDo('warm',$('poolWarm').checked);
+ $('poolAdd').onclick=()=>poolDo('publish');$('poolStop').onclick=()=>poolDo('cancel');
+ setInterval(refreshPool,800)
+}

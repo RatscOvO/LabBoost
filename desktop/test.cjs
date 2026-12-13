@@ -1,0 +1,78 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {Pool,safeName}=require('./pool.cjs'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {randomBytes}=require('node:crypto');
+test('three peers: authentication, two-way sharing, prefetch, relay, integrity, leave',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nene-')),file=s=>path.join(dir,s);
+ const peers=[1,2,3].map(n=>new Pool({testIP:'127.0.0.'+n}));
+ const [a,b,c]=peers;
+ t.after(async()=>{await Promise.all(peers.map(p=>p.close()));await fs.rm(dir,{recursive:true,force:true})});
+ await a.create('127.0.0.1');
+ await assert.rejects(b.join(a.host,'1234567890123456'));
+ await b.join(a.host,a.code);await c.join(a.host,a.code);
+ const data=randomBytes(5*1024*1024+51);await fs.writeFile(file('作业.zip'),data);
+ await b.publish([file('作业.zip')]);await a.sync();
+ const id=a.state().files[0].id;
+ a.warm(true);await a.prime();assert.equal(a.cached,4194304);
+ await c.sync();let calls=0;const chunk=a.chunk.bind(a);a.chunk=(...args)=>{calls++;return chunk(...args)};
+ await c.download(id,file('副本'));assert.ok(calls>0);assert.deepEqual(await fs.readFile(file('副本')),data);
+ await fs.writeFile(file('已有'),'hello');await assert.rejects(a.download(id,file('已有')));assert.equal(await fs.readFile(file('已有'),'utf8'),'hello');
+ a.cache.get(id)[0][0]^=1;await assert.rejects(a.download(id,file('损坏')),/校验/);await assert.rejects(fs.stat(file('损坏')));
+ a.warm(false);await a.download(id,file('收到'));assert.deepEqual(await fs.readFile(file('收到')),data);
+ await a.publish([file('已有')]);await b.sync();const small=b.state().files.find(f=>f.size===5);
+ await b.download(small.id,file('small'));assert.equal(await fs.readFile(file('small'),'utf8'),'hello');
+ await b.remove(id);await a.sync();assert.equal(a.catalog.has(id),false);
+ await fs.writeFile(file('empty'),'');await a.publish([file('empty')]);await c.sync();await c.download(c.state().files.find(f=>!f.size).id,file('empty2'));
+ assert.equal((await fs.stat(file('empty2'))).size,0);assert.equal((await fs.readdir(dir)).some(n=>n.endsWith('.part')),false);
+ assert.equal(safeName('../bad.exe'),'.._bad.exe');
+});
+test('cancel download, stale sources and UDP discovery announcement',async t=>{
+ const a=new Pool({testIP:'127.0.0.4'}),b=new Pool({testIP:'127.0.0.5'});
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nene-'));
+ t.after(async()=>{await Promise.all([a.close(),b.close()]);await fs.rm(dir,{recursive:true,force:true})});
+ await a.create('127.0.0.4');
+ const send=a.discovery.send.bind(a.discovery);
+ a.discovery.send=(msg,port,_broadcast,cb)=>send(msg,port,'127.0.0.5',cb);
+ a.announce();await new Promise(r=>setTimeout(r,80));assert.ok(b.state().found.includes(a.host));
+ await b.join(a.host,a.code);
+ const file=path.join(dir,'source.bin'),dest=path.join(dir,'save.bin');
+ await fs.writeFile(file,randomBytes(2100000));await a.publish([file]);await b.sync();
+ const id=b.state().files[0].id;const pending=b.download(id,dest);b.cancel();
+ await assert.rejects(pending,/取消/);await assert.rejects(fs.stat(dest));
+ await fs.appendFile(file,'!');await assert.rejects(b.download(id,dest));await assert.rejects(fs.stat(dest));
+ a.leave();await b.pulse();assert.equal(b.state().online,false);assert.deepEqual(await fs.readdir(dir),['source.bin'])
+});
+test('ZIP64, interrupted transfer resumes, explicit full relay and modified copy protection',{timeout:15000},async t=>{
+ const a=new Pool({testIP:'127.0.0.6'}),b=new Pool({testIP:'127.0.0.7'}),c=new Pool({testIP:'127.0.0.8'});
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'vm-')),vm=path.join(dir,'测试 VM');
+ t.after(async()=>{await Promise.all([a.close(),b.close(),c.close()]);await fs.rm(dir,{recursive:true,force:true})});
+ await fs.mkdir(vm);await fs.mkdir(path.join(vm,'empty'));await fs.writeFile(path.join(vm,'disk.vmdk'),randomBytes(7*1024*1024+100));
+ await fs.writeFile(path.join(vm,'vm.vmx'),'你好');await fs.writeFile(path.join(vm,'vm.lck'),'');
+ await a.create('127.0.0.6');await b.join(a.host,a.code);await c.join(a.host,a.code);
+ await assert.rejects(a.publish([vm]),/锁文件/);await fs.unlink(path.join(vm,'vm.lck'));
+ await a.publish([vm]);await b.sync();
+ const id=b.state().files[0].id,zip=path.join(dir,'vm.zip');
+ const orig=b.fetch.bind(b);let first=0,broken=true;
+ b.fetch=async(f,n)=>{if(!n)first++;if(n>=3&&broken)throw Error('offline');return orig(f,n)};
+ const downloading=b.download(id,zip);
+ for(let i=0;i<200&&!b.job?.paused;i++)await new Promise(r=>setTimeout(r,10));
+ assert.ok(b.job.paused);assert.ok(b.job.done>0);broken=false;b.resume();await downloading;assert.equal(first,1);
+ require('node:child_process').execFileSync('python',['-c','import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None and z.read("测试 VM/vm.vmx").decode()=="你好" and z.read("测试 VM/disk.vmdk")==open(sys.argv[2],"rb").read()',zip,path.join(vm,'disk.vmdk')]);
+ assert.equal(b.files.size,0);await b.relay(id);await a.remove(id);
+ await c.sync();assert.equal(c.get(id).sources[0],b.local);
+ const second=path.join(dir,'other.zip');await c.download(id,second);
+ assert.deepEqual(await fs.readFile(second),await fs.readFile(zip));
+ await fs.appendFile(second,'abc');await assert.rejects(c.relay(id),/变化/);
+ const pending=c.download(id,path.join(dir,'cancel.zip'));
+ while(!c.job.downloading)await new Promise(r=>setTimeout(r,1));
+ c.pause();c.cancel();await assert.rejects(pending,/取消/);
+});
+test('sparse disk offset beyond 4 GiB plus metadata beyond 1 TiB',{skip:process.platform==='win32'},async t=>{
+ const p=new Pool({testIP:'127.0.0.11'}),dir=await fs.mkdtemp(path.join(os.tmpdir(),'offset-'));
+ t.after(async()=>{await p.close();await fs.rm(dir,{recursive:true,force:true})});
+ const file=path.join(dir,'sparse.vmdk'),h=await fs.open(file,'wx');
+ const offset=2**32+1048576;
+ await h.write(Buffer.from('tail'),0,4,offset);const s=await h.stat();await h.close();
+ const id='a'.repeat(64);p.files.set(id,{id,file,name:'sparse.vmdk',size:s.size,ino:s.ino,mtime:s.mtimeMs});
+ assert.equal((await p.chunk(id,4097)).toString(),'tail');
+ p.files.get(id).size=2**40+1;assert.equal(p.mine().files[0].size,2**40+1)
+});

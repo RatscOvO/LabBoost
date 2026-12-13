@@ -67,11 +67,38 @@ function networkPlan(a){
  if(a.dns)cmd+=' ipv4.dns '+a.dns+' ipv4.ignore-auto-dns yes';
  return {name,cmd};
 }
+const sessions=new Map();
+async function remoteSource(id,file){
+ const p=sessions.get(id);check(p?.ready&&p.sftp&&typeof file==='string','请先打开已连接的虚拟机文件页');
+ const s=await p.sftp;
+ const stat=await call(s,'lstat',file);
+ check(stat.isFile()&&Number.isSafeInteger(stat.size)&&stat.size>=0,'只支持普通文件');
+ const online=()=>sessions.get(id)===p;
+ return {name:path.posix.basename(file),size:stat.size,online,async read(pos,len){
+  check(online(),'SSH 已断开');
+  const h=await call(s,'open',file,'r');
+  try{
+   const now=await call(s,'fstat',h);check(now.size===stat.size&&now.mtime===stat.mtime,'虚拟机文件已变化');
+   const b=Buffer.alloc(len);let next=0;
+   const worker=async()=>{
+    while(next<len){
+     let at=next;const end=next=Math.min(len,at+32768);
+     while(at<end){
+      const count=await call(s,'read',h,b,at,end-at,pos+at);
+      check(count>0,'文件已变化或读取失败');at+=count
+     }
+    }
+   };
+   await Promise.all(Array.from({length:8},worker));
+   return b
+  }finally{await call(s,'close',h)}
+ }}
+}
 wss.on('connection',ws=>{
  const peers=new Map();let previous=hostCpu();
  function send(x){if(ws.readyState===1)ws.send(JSON.stringify(x))}
  function disconnect(p){
-  if(!peers.delete(p.id))return;
+  if(!peers.delete(p.id))return;sessions.delete(p.id);
   p.terminal?.destroy();p.c.destroy();send({event:'closed',id:p.id});
  }
  function connect(a){
@@ -84,7 +111,7 @@ wss.on('connection',ws=>{
    let changed=false;
    p.c.on('error',e=>{no(Error(changed?'主机指纹不同，已拒绝连接，请在虚拟机核对':e.message));disconnect(p)});
    p.c.on('close',()=>{no(Error('SSH 连接已结束'));disconnect(p)});
-   p.c.once('ready',()=>{p.ready=true;ok({id:p.id})});
+   p.c.once('ready',()=>{p.ready=true;sessions.set(p.id,p);ok({id:p.id})});
    try{
     p.c.connect({host:a.host,port:a.port,username:a.user,password:a.password||undefined,privateKey:a.key||undefined,passphrase:a.passphrase||undefined,readyTimeout:16000,keepaliveInterval:12000,keepaliveCountMax:3,
      hostVerifier:key=>{
@@ -167,9 +194,10 @@ wss.on('connection',ws=>{
  });
  ws.on('error',()=>ws.terminate());ws.on('close',()=>{for(const p of peers.values())disconnect(p)});
 });
-server.listen(0,'127.0.0.1',()=>{
+module.exports=new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',()=>{
  origin='http://127.0.0.1:'+server.address().port;
  const url=origin+'/#'+token;
+ resolve({url,server,wss,remoteSource});if(process.versions.electron)return;
  console.log('Nene OS   '+url+'\n仅本机使用。关闭此窗口会断开所有会话。');
  if(process.platform==='win32'&&!process.env.LAB_TEST)execFile(path.join(process.env.SystemRoot,'System32','rundll32.exe'),['url.dll,FileProtocolHandler',url],()=>{});
-});
+}));

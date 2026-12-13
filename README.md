@@ -3,8 +3,29 @@
 </p>
 
 <h1 align="center">LabBoost · Nene OS</h1>
-<p align="center"><strong>把 Windows 机房电脑和 Linux 虚拟机放进同一个工作台。</strong><br>宁宁陪你切换终端、传作业、看负载，也会在下课前提醒你把文件带走。</p>
-<p align="center"><a href="https://github.com/RatscOvO/LabBoost/tree/main"><strong>浏览 6.0 Preview 2</strong></a>　·　<a href="https://github.com/RatscOvO/LabBoost/archive/refs/heads/main.zip">下载 main 源码 ZIP</a>　·　<a href="https://github.com/RatscOvO/LabBoost/tree/main/linux">Linux 工具箱</a></p>
+<p align="center"><strong>Nene OS 6.0 Preview 3.1 · Windows x64 桌面预览版</strong><br>让宁宁陪你连接 Linux 虚拟机，把实训文件和关机后的整台虚拟机分享给同学。</p>
+<p align="center"><a href="desktop/QuickStart.txt">桌面版快速上手</a>　·　<a href="docs/Desktop.md">构建 Windows 便携版</a>　·　<a href="https://github.com/RatscOvO/LabBoost/archive/refs/heads/main.zip">下载源码 ZIP</a>　·　<a href="docs/CHANGELOG.md">更新记录</a></p>
+
+## 从哪里启动？
+
+| 手里的文件 | 操作 | 可以做什么 |
+| --- | --- | --- |
+| Windows x64 便携包 | 完整解压，保留资源和 DLL，双击 `LabBoost.exe` | 宁宁工作台、SSH、SFTP、局域网共享池，无需另装 Node.js |
+| GitHub 源码 ZIP | 解压后双击 `启动-LabBoost.bat` | 按 1 打开浏览器版 Studio，按 2 打开 Windows 工具箱 |
+| Linux 独立脚本 | 在虚拟机运行 `bash lab.sh` | 离线实训、命令工坊和系统体检 |
+
+GitHub 源码 ZIP 不含 EXE。**共享池需要双方都打开桌面版**。如需从源码生成便携目录，请看[构建步骤](docs/Desktop.md)。本版尚未签名，Windows 双机和大容量虚拟机实传仍待验证。
+
+## 用共享池传一台虚拟机
+
+1. 房主在「局域网共享池」选实际联网的网卡，创建共享池，将 16 位共享码私下告诉同学。
+2. 同学点击发现的房主地址，或手填房主 IPv4，输入共享码加入。机房网络需要允许设备互通。
+3. 先将虚拟机完全关机，检查目录里的个人文件和密钥，再拖入文件夹。程序会校验原文件，按需生成 ZIP64，包含隐藏文件。目录外的虚拟磁盘和快照需要另行处理。
+4. 接收方自选保存位置，留足下载和解压空间。校验通过后可主动选择「接力共享」，其他成员就能从这台电脑下载。
+
+只传 Linux 里的一个文件时，在「文件互传」中点「共享到池」，保持 SSH 连接即可。
+
+**本版边界**　房主和至少一个完整来源需在线。预缓存默认关闭，开启后最多用 32 MiB 内存为同学提供文件开头。支持同一会话内暂停和继续，关闭程序会清理未完成的下载。持码成员均可下载，请仅向可信同学共享。更多细节见[使用说明](desktop/QuickStart.txt)。
 
 ## 和宁宁一起上实训课
 
@@ -26,9 +47,9 @@
 | 把工具箱带进虚拟机 | 连接后选「发送 Linux 工具箱」，按提示在虚拟机运行脚本 |
 | 没网也要练习 | 单独运行 Linux Studio，按 C 组合命令、W 看实时状态、T 预览主题 |
 
-## 双击 `启动-LabBoost.bat`，选择工作台
+## 源码版启动方式
 
-当前主分支为 **Nene OS 6.0 Preview 2**。下载上方源码 ZIP，解压到新文件夹。在 Windows 上只需打开根目录的 **启动-LabBoost.bat**。
+下载上方源码 ZIP，解压到新文件夹。在 Windows 上只需打开根目录的 **启动-LabBoost.bat**。
 
 - **按 1 · Nene OS**　连接 Linux 虚拟机。源码版需安装 Node.js 24 和 npm。也可用 `启动-LabBoost.bat --studio` 直达。首次启动需联网获取锁定版本的依赖，运行期间保留启动窗口。
 - **按 2 · Windows 工具箱**　无需 Node.js。应用中心、同学互传和清理中心都从这里进入。
@@ -50,13 +71,13 @@
 
 ## 开发与验证
 
-在仓库根目录运行以下命令。Node.js 测试在本机回环地址启动临时 SSH 测试服务。Linux 测试需要 Bash 及常用 GNU 工具。
+准备 Node.js 24 和 Python 3（命令名为 python），在仓库根目录运行以下命令。Node.js 测试在本机回环地址启动临时 SSH 测试服务。Linux 测试需要 Bash 及常用 GNU 工具。
 
 ```bash
-cd studio
-npm ci --ignore-scripts --omit=optional
-npm test
-npm start
+npm ci --prefix studio --ignore-scripts --omit=optional
+node --test studio/test.cjs desktop/test.cjs studio/pool-sftp.test.cjs
+python tests/static_validation.py .
+npm start --prefix studio
 ```
 
 Linux 工具箱的测试在项目根目录运行 `python3 tests/linux_lab.py`、`python3 tests/linux_studio.py` 和 `python3 tests/command_studio.py`。参考 [Linux 实训说明](linux/guide.txt) 和 [联动操作指引](studio/使用说明.txt)。

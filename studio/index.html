@@ -1,16 +1,75 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nene OS · LabBoost</title>
 <link rel="icon" href="/nene.png"><link rel="stylesheet" href="/term.css"><link rel="stylesheet" href="/style.css">
-<header><img src="/nene.png" alt="宁宁"><div><b>LabBoost <em>✦</em></b><small>LINUX STUDIO　/　NENE OS</small></div><button id="island">连接本机中…</button><time></time><button id="recent">最近连接</button><button id="settings">工作台设置</button><button id="add" class="primary">＋ 连接虚拟机</button></header>
-<main>
-<section id="welcome"><div><small>01　/　WORKSPACE</small><h1>今天，和宁宁一起实训。</h1><p>从一台虚拟机开始。在 Linux 终端运行 <code>ip -br a</code> 找到地址，确认 SSH 服务已经开启。</p><button id="first" class="primary">添加第一台 Linux</button></div><img src="/nene.png" alt="宁宁"></section>
+<header><img src="/nene.png" alt="宁宁"><div><b>LabBoost <em>✦</em></b><small>NENE OS　/　STUDIO</small></div><button id="island">连接本机中…</button><select id="scene" aria-label="工作台场景"><option value="auto">随时间变化</option><option value="dawn">樱色清晨</option><option value="day">晴空舞台</option><option value="sunset">落日晚霞</option><option value="night">星夜乐园</option></select><button id="recent">最近连接</button><button id="settings">工作台设置</button><button id="add" class="primary">＋ 连接虚拟机</button></header>
+<main><div class="layout"><nav><button data-tab="home">⌂　工作台</button>
+<button data-tab="pool" id="poolTab" hidden>◈　局域网共享池</button><button data-tab="shell">⌘　交互终端</button><button data-tab="files">⇄　文件互传</button><button data-tab="services">◉　服务与日志</button><button data-tab="network">⑂　网络配置</button><button data-tab="batch">▤　批量任务</button><button data-tab="ai">✦　宁宁助手</button>
+<div class="note">仅连接自己的实验机<br>当前会话不保存密码<br>关闭页面会断开 SSH</div></nav>
+<div class="content">
+<section id="home">
+<section id="welcome">
+<svg id="skyline" viewBox="0 0 660 240" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs><g id="spoke"><path d="M0 0V-86" stroke="white" stroke-width="2"/><circle cy="-86" r="8" fill="currentColor" stroke="white" stroke-width="3"/></g></defs>
+<circle cx="327" cy="91" r="61" fill="#fff7cd" opacity=".75"/>
+<g fill="white" opacity=".66"><path d="M0 190Q18 130 88 144Q115 62 211 113Q254 106 290 154Q358 138 380 198Q437 90 543 137Q612 60 680 108V250H0Z"/>
+<path d="M95 60q10-24 42-18q34-44 75 0q31-5 41 18Z"/></g>
+<g transform="translate(546 123)" color="#f2abc5"><path d="M-49 129L0 0L49 129" fill="none" stroke="white" stroke-width="10"/>
+<circle r="86" stroke="white" stroke-width="6" fill="none"/><circle r="70" stroke="white" stroke-width="2" fill="none"/>
+<use href="#spoke" transform="rotate(0)" color="#f8aeae"/>
+<use href="#spoke" transform="rotate(30)" color="#8edacc"/>
+<use href="#spoke" transform="rotate(60)" color="#b6a6ec"/>
+<use href="#spoke" transform="rotate(90)" color="#ffcf81"/>
+<use href="#spoke" transform="rotate(120)" color="#f8aeae"/>
+<use href="#spoke" transform="rotate(150)" color="#8edacc"/>
+<use href="#spoke" transform="rotate(180)" color="#b6a6ec"/>
+<use href="#spoke" transform="rotate(210)" color="#ffcf81"/>
+<use href="#spoke" transform="rotate(240)" color="#f8aeae"/>
+<use href="#spoke" transform="rotate(270)" color="#8edacc"/>
+<use href="#spoke" transform="rotate(300)" color="#b6a6ec"/>
+<use href="#spoke" transform="rotate(330)" color="#ffcf81"/>
+<circle r="16" fill="#ffd481" stroke="white" stroke-width="6"/></g>
+<path d="M0 247Q244 157 375 217T670 192" stroke="#ace3da" stroke-width="32" fill="none"/>
+<g fill="white" font-size="29"><text x="234" y="107">✦</text><text x="430" y="62">✧</text><text x="55" y="78">♪</text><text x="611" y="174">✦</text></g>
+</svg>
+<div class="greet"><small id="day"></small><h1 id="hello">和宁宁一起实训</h1><p id="tip"></p>
+<button id="first" class="primary">＋ 连接虚拟机</button> <button id="resume">最近连接</button></div>
+<img src="/nene.png" alt="宁宁"></section>
+</section>
 <div id="fleet"></div>
 <dialog id="history"><h2>最近连接</h2><p>仅在当前页面保留地址、用户名和主机指纹，重连需重新登录。</p><div id="saved"></div><div class="row"><button id="forget">忘记已断开设备</button><button class="primary" id="closeRecent">返回</button></div></dialog>
 <dialog id="activity"><div class="row"><h2>本次活动</h2><button id="clearTasks">清空</button><button class="primary" id="closeLog">返回</button></div><p>仅在本页保留最近 40 条。批量命令输出可展开查看，关闭页面会清空。</p><div id="events"></div></dialog>
-<div class="layout"><nav>
-<button data-tab="shell">⌘　交互终端</button><button data-tab="files">⇄　文件互传</button><button data-tab="services">◉　服务与日志</button><button data-tab="network">⑂　网络配置</button><button data-tab="batch">▤　批量任务</button><button data-tab="ai">✦　宁宁助手</button>
-<div class="note">仅连接自己的实验机<br>当前会话不保存密码<br>关闭页面会断开 SSH</div></nav>
-<article>
-<div class="row"><strong id="target">还没有选中虚拟机</strong><button id="bye">断开连接</button></div>
+<section id="desk">
+<div class="pair"><div class="panel"><h2>快捷操作</h2><div class="shortcuts">
+<button data-open="shell"><b>›_</b>交互终端</button><button data-open="files"><b>⇄</b>文件互传</button>
+<button id="sendKit"><b>↓</b>Linux 工具箱</button><button data-open="ai"><b>✧</b>宁宁诊断</button></div></div>
+<div class="panel"><div class="row"><h2>本次活动</h2><button id="more">查看全部 ›</button></div><div id="latest"></div></div></div>
+</section>
+<article hidden>
+<div class="row" id="vmTarget"><strong id="target">还没有选中虚拟机</strong><button id="bye">断开连接</button></div>
+<section id="pool" hidden>
+<div class="row"><h2>局域网共享池</h2><small id="poolStatus">等待连接</small><button id="poolLeave" hidden>退出共享池</button></div>
+<div id="poolLobby">
+<p>让同学也打开 LabBoost。选同一局域网的网卡建池，再私下告诉同学共享码。</p>
+<div class="poolBox"><h3>创建共享池</h3>
+<div class="row"><select id="poolNic" aria-label="共享网卡"></select><button class="primary" id="poolCreate">创建共享池</button></div></div>
+<div class="poolBox"><h3>加入同学的共享池</h3>
+<div id="poolNearby"></div>
+<div class="row"><input id="poolIp" placeholder="房主 IPv4 地址" aria-label="房主 IP" maxlength="15"><input id="poolCode" placeholder="16 位共享码" aria-label="共享码" maxlength="16" autocomplete="off" spellcheck="false"><button class="primary" id="poolJoin">加入</button></div></div>
+<p>自动发现使用 UDP 43187，文件传输使用 TCP 43187。广播被拦截时可手填 IP。网络若隔离了同学的设备，手动加入也可能失败。</p>
+</div>
+<div id="poolRoom" hidden>
+<div class="poolBox">
+<div id="poolAddress"></div>
+<details id="poolSecret"><summary>显示共享码 · 仅发给信任的同学</summary><code id="poolToken"></code></details>
+<p>所有持码成员都能下载和发布。只分享选中的文件，原件保留在原电脑。房主和文件提供者请保持在线。</p>
+<div id="poolDrop"><b>拖入文件或已关机的虚拟机文件夹</b><small>支持 VMDK、OVA、ISO 等。文件夹将作为 ZIP64 共享，包含所有子目录及隐藏文件。</small></div>
+<div class="row"><button id="poolFolder">共享文件夹</button><button id="poolAdd" class="primary">＋ 共享文件</button><label><input type="checkbox" id="poolWarm"> 预缓存并为同学提供文件开头</label><small id="poolBytes"></small></div>
+</div>
+<div id="poolTask" hidden><div class="row"><span id="poolLabel"></span><button id="poolPause" hidden>暂停</button><button id="poolStop">取消任务</button></div><progress id="poolProgress" max="1"></progress></div>
+<p id="poolNotice" role="status"></p><div class="row"><input id="poolFind" placeholder="搜索共享文件" aria-label="搜索共享文件"><small id="poolTotal"></small></div><div id="poolList"></div>
+<small>请核对文件来源和扩展名。下载完成后不会自动打开。停止共享无法撤回已传出的副本。</small>
+</div>
+<p id="poolError" role="alert"></p>
+</section>
 <section id="shell"><div class="row"><p>交互式 Bash · 每台机器独立保留终端</p><button id="kit">发送 Linux 工具箱</button><button id="start">开启终端</button><button id="paste">粘贴</button></div><div id="sent" hidden></div><div id="terms"></div></section>
 <section id="files" hidden><div class="row"><button id="up">↑ 上级</button><input id="path" value="." aria-label="远端目录"><button id="load">打开</button></div>
 <label id="drop">拖入文件或点这里上传到当前目录<input type="file" id="upload" multiple hidden></label>
@@ -26,7 +85,7 @@
 uptime
 df -h /</textarea><button id="run" class="primary">核对目标和命令</button><pre id="results"></pre></section>
 <section id="ai" hidden><h2>宁宁 · 本地诊断</h2><p>离线规则先检查已连接机器的状态。可选用本机 Ollama，模型名称需与已安装的模型一致。只发送问题和下方摘要，不发送终端内容或密码，回答不会自动执行。</p><pre id="brief"></pre><button id="inspect">生成诊断摘要</button><input id="model" placeholder="本机模型名，例如 qwen3:8b"><textarea id="question" rows="3" placeholder="例如：为什么只有内网地址，没法访问外网？"></textarea><button id="ask" class="primary">询问本地模型</button><pre id="answer"></pre></section>
-</article></div></main>
+</article></div></div></main>
 <div id="pet"><div id="bubble">点我打开快捷菜单</div><button id="petBtn" aria-label="宁宁快捷菜单"><img draggable="false" src="/nene.png" alt="宁宁"></button><div hidden id="quick"><button data-go="shell">终端</button><button data-go="files">传文件</button><button data-go="ai">诊断</button><button id="hide">隐藏</button></div></div>
 <div id="toast" hidden role="status"></div>
 <dialog id="prefs"><h2>定制工作台</h2><div id="toggles"></div><button class="primary" id="done">完成</button></dialog>

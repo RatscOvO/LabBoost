@@ -7,3 +7,61 @@ summary{cursor:pointer;padding:9px 3px;border-bottom:1px solid #e4e1ed}
 #rate{overflow-wrap:anywhere}
 #history,#activity{max-height:82vh;overflow:auto}
 @media(max-width:1050px){header{gap:7px}time{display:none}.row p{flex-basis:100%}}
+
+/* Nene OS desktop workspace */
+body{--sky:#89dcef;--glow:#e2fbf7;--wash:#dcf6f4;--haze:#eee8fc;--ink:#253657;
+ padding:0 3vw 80px;color:var(--ink);font-family:"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+ background:radial-gradient(ellipse at 6% 0%,var(--wash),transparent 64%),linear-gradient(135deg,#f7fbff 36%,var(--haze)) fixed}
+body[data-scene=dawn]{--sky:#ffb8c2;--glow:#fff4e9;--wash:#ffe2eb;--haze:#e4f4ff}
+body[data-scene=sunset]{--sky:#b797dc;--glow:#ffdfbb;--wash:#ffe4d2;--haze:#f8e0ed}
+body[data-scene=night]{--sky:#515894;--glow:#bab0e9;--wash:#c4cdef;--haze:#d9cef1}
+.content{min-width:0}
+header{padding:20px 0}header img{width:47px}header small{letter-spacing:2px;font-size:10px}
+#island{background:#303352;box-shadow:0 6px 18px #2d265628}
+.primary,nav .active{background:linear-gradient(105deg,#14796f,#39788a);box-shadow:0 5px 14px #2c776820}
+nav,article,.card,.panel{background:#ffffffc4;border:1px solid white;border-radius:22px;box-shadow:0 9px 28px #435d9210}
+nav{padding:14px;gap:9px}
+#welcome{position:relative;isolation:isolate;padding:26px 4%;min-height:220px;background:linear-gradient(170deg,var(--sky),var(--glow))}
+#welcome:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fffffffa,#ffffffdf 32%,transparent 74%);z-index:-1}
+#skyline{position:absolute;right:0;bottom:0;height:100%;max-width:100%;z-index:-2}
+#welcome img{position:absolute;right:19%;width:min(17vw,170px);bottom:12px;z-index:-1;transform:rotate(6deg)}
+.greet{width:54%;overflow-wrap:anywhere}
+.greet p{color:#484d70;margin:5px 0 18px}.greet small{font-weight:bold;letter-spacing:2px}
+#fleet:empty{display:none}.metric:nth-of-type(1) i{background:#40bfa7}.metric:nth-of-type(2) i{background:#a093e5}
+.pair{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+.panel{padding:18px 22px;min-width:0}.panel h2{font-size:17px;margin:0}.panel .row{margin:0;justify-content:space-between}
+#more{font-size:12px;padding:2px 6px;border:none;background:transparent;color:#56668b}
+#latest{margin-top:15px;font-size:13px;color:#515c7c;line-height:2}
+#latest div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shortcuts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.shortcuts button{display:flex;gap:9px;align-items:center;padding:8px;font-size:13px;border-color:#e7ebf4}
+.shortcuts b{width:28px;border-radius:9px;background:#d9f5ed;color:#237564;font:700 16px/28px monospace}
+.shortcuts button:nth-child(2) b{background:#e4ebff;color:#4d68ac}
+.shortcuts button:nth-child(3) b{background:#ffebd6;color:#a66327}
+.shortcuts button:nth-child(4) b{background:#f7e2f1;color:#9f508b}
+body[data-page=home] #pet{display:none}
+@media(max-width:1100px){.pair{grid-template-columns:1fr}#welcome img{right:9%}header{flex-wrap:wrap}#scene{padding:8px}}
+@media(max-width:650px){
+ header{padding:10px 0}header img{width:35px}header b{font-size:18px}header small,#recent{display:none}
+ header button,#scene{font-size:12px;padding:7px}#scene{margin-left:auto}
+ #welcome{padding:20px 14px;min-height:195px}#welcome img{width:29vw;right:3%;bottom:26%}
+ .greet{width:100%}.greet small{letter-spacing:0}.greet p{width:66%;font-size:12px}.greet h1{font-size:19px}
+ #welcome:before{background:linear-gradient(90deg,#fff,#ffffffbd 54%,transparent)}
+ .panel{padding:15px}.shortcuts button{font-size:12px;gap:4px;padding:5px}
+}
+#scene{width:auto}nav button{flex-shrink:0}
+@media(max-width:980px){header #recent{display:none}}
+@media(max-width:650px){#scene{max-width:114px}nav{padding:6px;gap:2px}nav button{padding:9px}header #add{margin-left:auto}}
+.poolBox{padding:14px 18px;background:linear-gradient(115deg,#e8f9f5,#f3efff);border-radius:18px;margin:14px 0}
+.poolBox h3,#pool h2{margin:2px 0 8px}
+#poolStatus,#poolAddress{font-weight:700;color:#1d7469;font-size:14px}
+#poolNic{width:auto;flex:1}#poolToken{font:700 21px monospace;letter-spacing:2px;user-select:all}
+#poolWarm{width:auto}#poolSecret summary{cursor:pointer;margin-top:10px}
+#poolList{margin:10px 0 22px}#poolList .row{padding:9px;border-bottom:1px solid #e7e8f0}
+#poolList strong,#poolLabel{flex:1;min-width:0;overflow-wrap:anywhere}
+#poolError{color:#a23258}#poolNotice{color:#14796f}#poolProgress{width:100%}
+#poolDrop{padding:18px 10px;border:1.5px dashed #66aba7;text-align:center;border-radius:15px;background:#ffffff99;margin:15px 0;line-height:2}
+#poolDrop.over{background:#ccf7ee;outline:2px solid #38887f}
+#poolDrop>*{pointer-events:none}
+#listing .remoteShare button:first-child{flex:1}
+#listing .remoteShare button:last-child{width:auto;background:#e0f5f1;border-radius:9px;color:#22685e}
