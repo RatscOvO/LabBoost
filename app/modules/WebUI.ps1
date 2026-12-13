@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.1 本地 Web 控制台后端
+﻿# LabBoost v5.4.0 本地 Web 控制台后端
 # 安全边界：HttpListener 仅绑定 127.0.0.1 随机高端口；每次启动生成高熵 Token，
 # 所有 /api/* 必须带 X-LabBoost-Token（或 ?token= 仅用于浏览器下载链接）；
 # 写操作仅 POST。局域网秒传是独立 TcpListener（用户显式启动，独立 Token + LabDrop 隔离）。
@@ -85,62 +85,160 @@ function Read-LabWebBody {
     } finally { $ms.Dispose() }
 }
 
+function Get-LabPlainTextTail {
+    # Windows PowerShell 5.1 的 Get-Content 会给每行 string 附加 PSDrive/PSProvider 等 ETS 属性，
+    # 进入 ConvertTo-Json -Depth 8 会触发指数级对象图递归导致 /api/status 卡死。
+    # 用共享只读流读取并返回纯 [string[]] 彻底避免该问题。
+    param([string]$Path, [int]$TailLines = 60)
+    $result = [System.Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return @()
+    }
+    $fs = $null; $sr = $null
+    try {
+        $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+        $queue = New-Object System.Collections.Generic.Queue[string]
+        while (-not $sr.EndOfStream) {
+            $line = $sr.ReadLine()
+            if ($null -eq $line) { break }
+            $queue.Enqueue([string]$line)
+            while ($queue.Count -gt $TailLines) { [void]$queue.Dequeue() }
+        }
+        foreach ($item in $queue) { $result.Add([string]$item) }
+    } catch {} finally {
+        if ($sr) { try { $sr.Dispose() } catch {} }
+        if ($fs) { try { $fs.Dispose() } catch {} }
+    }
+    return $result.ToArray()
+}
+
+function Get-LabArmPlanSummary {
+    param($Config)
+    $items = [System.Collections.Generic.List[string]]::new()
+    $items.Add("运行前备份：自动备份网络与注册表配置（备份失败时破坏性步骤默认跳过）")
+    if ($Config -and $Config.settings -and $Config.settings.autoPurgeBloatwareInPipeline) {
+        $items.Add("流氓软件清理：自动处理 HIGH 级风险项（MEDIUM 级与高风险修复默认关闭）")
+    } else {
+        $items.Add("流氓软件清理：当前配置已关闭，将跳过")
+    }
+    $items.Add("网络与 DNS 优化：校园网修复、探测国内镜像并按配置优选 DNS")
+    if ($Config -and $Config.settings -and $Config.settings.enableGitHubHostsBoost) {
+        $items.Add("GitHub Hosts 加速：将更新系统 hosts 文件中的 GitHub 解析记录")
+    } else {
+        $items.Add("GitHub Hosts 加速：当前配置已关闭，将跳过")
+    }
+    $items.Add("软件与运行库安装：检查并安装 VC++/WebView2/.NET 8/Git/7-Zip/VS Code 等组件（经签名或 SHA256 校验）")
+    if ($Config -and $Config.settings -and $Config.settings.enableSystemRepairInPipeline) {
+        $items.Add("系统修复与优化：执行安全级系统修复、基础性能与舒适度调优")
+    } else {
+        $items.Add("系统优化与舒适度调优：执行基础优化（系统修复中心当前已关闭）")
+    }
+    if ($Config -and $Config.settings -and $Config.settings.enableSafeOptimizeCheckInPipeline) {
+        $items.Add("安全优化只检查：只读盘点，不自动卸载 Appx、不改服务、不删垃圾文件")
+    }
+    return $items.ToArray()
+}
+
 function Initialize-LabWebMetricsCache {
-    # v5.2.1: /api/status must return in <150ms. Slow probes (CIM memory,
-    # ICMP ping) run in a background runspace writing a synchronized
-    # snapshot; the request thread only reads the snapshot + a primed
-    # PerformanceCounter NextValue() (<1ms) + DriveInfo.
+    # v5.2.2: /api/status must return in <150ms. Slow probes (PerformanceCounter init,
+    # CIM memory, ICMP ping) run in a background runspace writing a synchronized
+    # snapshot; the request thread only reads the snapshot + DriveInfo.
     if ($script:LabWebMetricsCache) { return }
     $cache = [hashtable]::Synchronized(@{
         stop = $false
+        cpuPct = -1
         memPct = -1; memUsedGB = -1; memTotalGB = -1
         online = $null; latencyMs = -1; netNote = "后台探测中"
         updated = ""
     })
     $script:LabWebMetricsCache = $cache
-    try {
-        $counter = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
-        [void]$counter.NextValue()
-        $script:LabWebCpuCounter = $counter
-    } catch { $script:LabWebCpuCounter = $null }
     $workerScript = {
         param($Cache)
+        $cpuCounter = $null
+        try {
+            $cpuCounter = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
+            [void]$cpuCounter.NextValue()
+        } catch { $cpuCounter = $null }
+        $meterClock = [Diagnostics.Stopwatch]::StartNew()
+        $previous = @{}; $previousMs = 0
         $lastPing = [datetime]::MinValue
-        while (-not $Cache.stop) {
-            try {
-                $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
-                $total = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
-                $free = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
-                $used = [math]::Round($total - $free, 1)
-                $Cache.memTotalGB = $total
-                $Cache.memUsedGB = $used
-                if ($total -gt 0) { $Cache.memPct = [math]::Round(100.0 * $used / $total, 0) }
-            } catch {}
-            if (((Get-Date) - $lastPing).TotalSeconds -ge 20) {
-                $lastPing = Get-Date
-                $ping = $null
-                try {
-                    $ping = New-Object System.Net.NetworkInformation.Ping
-                    $reply = $ping.Send("223.5.5.5", 2000)
-                    if ($reply -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
-                        $Cache.online = $true
-                        $Cache.latencyMs = [int]$reply.RoundtripTime
-                        $Cache.netNote = "ICMP 可达（校园网认证状态以浏览器为准）"
-                    } else {
+        $lastMem = [datetime]::MinValue
+        try {
+            while (-not $Cache.stop) {
+                if ($cpuCounter) {
+                    try {
+                        $val = [int][math]::Round($cpuCounter.NextValue(), 0)
+                        if ($val -lt 0) { $val = 0 }
+                        if ($val -gt 100) { $val = 100 }
+                        $Cache.cpuPct = $val
+                    } catch {}
+                }
+                if (((Get-Date) - $lastMem).TotalSeconds -ge 4) {
+                    $lastMem = Get-Date
+                    try {
+                        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+                        $total = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
+                        $free = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+                        $used = [math]::Round($total - $free, 1)
+                        $Cache.memTotalGB = $total
+                        $Cache.memUsedGB = $used
+                        if ($total -gt 0) { $Cache.memPct = [math]::Round(100.0 * $used / $total, 0) }
+                    } catch {}
+                }
+                if (((Get-Date) - $lastPing).TotalSeconds -ge 20) {
+                    $lastPing = Get-Date
+                    $ping = $null
+                    try {
+                        $ping = New-Object System.Net.NetworkInformation.Ping
+                        $reply = $ping.Send("223.5.5.5", 2000)
+                        if ($reply -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
+                            $Cache.online = $true
+                            $Cache.latencyMs = [int]$reply.RoundtripTime
+                            $Cache.netNote = "ICMP 可达（校园网认证状态以浏览器为准）"
+                        } else {
+                            $Cache.online = $false
+                            $Cache.latencyMs = -1
+                            $Cache.netNote = "ICMP 不可达，可能未认证校园网或禁 ping"
+                        }
+                    } catch {
                         $Cache.online = $false
                         $Cache.latencyMs = -1
-                        $Cache.netNote = "ICMP 不可达，可能未认证校园网或禁 ping"
+                        $Cache.netNote = "网络探测失败：$($_.Exception.Message)"
+                    } finally {
+                        if ($ping) { try { $ping.Dispose() } catch {} }
                     }
-                } catch {
-                    $Cache.online = $false
-                    $Cache.latencyMs = -1
-                    $Cache.netNote = "网络探测失败：$($_.Exception.Message)"
-                } finally {
-                    if ($ping) { try { $ping.Dispose() } catch {} }
                 }
+                # Delta per adapter: ignore the first sample, resets and removed interfaces.
+                try {
+                    $nowMs = $meterClock.ElapsedMilliseconds
+                    $elapsed = ($nowMs - $previousMs) / 1000.0
+                    $next = @{}
+                    $rx = 0.0; $tx = 0.0; $samples = 0
+                    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+                        if ($nic.OperationalStatus -ne 'Up' -or $nic.NetworkInterfaceType -eq 'Loopback') { continue }
+                        try {
+                            $io = $nic.GetIPStatistics()
+                            $pair = @([long]$io.BytesReceived, [long]$io.BytesSent)
+                            $next[$nic.Id] = $pair
+                            $old = $previous[$nic.Id]
+                            if ($old -and $elapsed -gt 0 -and $pair[0] -ge $old[0] -and $pair[1] -ge $old[1]) {
+                                $rx += $pair[0] - $old[0]
+                                $tx += $pair[1] - $old[1]
+                                $samples++
+                            }
+                        } catch {}
+                    }
+                    $previous = $next; $previousMs = $nowMs
+                    if ($samples -gt 0) {
+                        $Cache.flow = @{ down = [math]::Round($rx / $elapsed); up = [math]::Round($tx / $elapsed) }
+                    } else { $Cache.flow = $null }
+                } catch { $Cache.flow = $null }
+                $Cache.updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+                Start-Sleep -Seconds 2
             }
-            $Cache.updated = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
-            Start-Sleep -Seconds 5
+        } finally {
+            if ($cpuCounter) { try { $cpuCounter.Dispose() } catch {} }
         }
     }
     try {
@@ -163,18 +261,19 @@ function Stop-LabWebMetricsCache {
 
 function Get-LabWebMetrics {
     param($Config, [string]$RootDir, [bool]$IsAdmin)
-    # Fast path only: cached snapshot + PerformanceCounter + DriveInfo.
+    # Fast path only: cached snapshot + DriveInfo.
     # No synchronous ping or CIM processor/OS queries here.
     Initialize-LabWebMetricsCache
     $cache = $script:LabWebMetricsCache
     $cpu = -1
-    try {
-        if ($script:LabWebCpuCounter) {
+    if ($cache -and $null -ne $cache.cpuPct) { $cpu = [int]$cache.cpuPct }
+    if ($cpu -lt 0 -and $script:LabWebCpuCounter) {
+        try {
             $cpu = [int][math]::Round($script:LabWebCpuCounter.NextValue(), 0)
             if ($cpu -lt 0) { $cpu = 0 }
             if ($cpu -gt 100) { $cpu = 100 }
-        }
-    } catch { $cpu = -1 }
+        } catch { $cpu = -1 }
+    }
     $memPct = -1; $memUsed = -1; $memTotal = -1
     $online = $null; $latency = -1; $netNote = "后台探测中"
     if ($cache) {
@@ -207,30 +306,29 @@ function Get-LabWebMetrics {
     $comparison = @()
     try {
         $comparison = @(Get-LabComparisonRows | ForEach-Object {
-            @{ label = $_.Label; before = $_.Before; after = $_.After; delta = $_.Delta }
+            @{ label = [string]$_.Label; before = [string]$_.Before; after = [string]$_.After; delta = [string]$_.Delta }
         })
     } catch {}
-    $logTail = @()
-    try {
-        if ($script:LabLogFile -and (Test-Path -LiteralPath $script:LabLogFile)) {
-            $logTail = @(Get-Content -LiteralPath $script:LabLogFile -Tail 60 -Encoding UTF8 -ErrorAction SilentlyContinue)
-        }
-    } catch {}
+    $logTail = @(Get-LabPlainTextTail -Path ([string]$script:LabLogFile) -TailLines 60)
     return @{
         ok = $true
-        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.1" }
+        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.4.0" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
+        flow = $cache.flow
+        sampleTime = $cache.updated
         memoryPercent = $memPct
         memoryUsedGB = $memUsed
         memoryTotalGB = $memTotal
         diskFreeGB = $diskFree
         diskTotalGB = $diskTotal
-        network = @{ online = [bool]$online; pending = ($null -eq $online); latencyMs = $latency; note = $netNote }
+        network = @{ online = $online; pending = ($null -eq $online); latencyMs = $latency; note = $netNote }
         safetyScore = $score
         safetyNotes = @($notes)
+        armPlan = @(Get-LabArmPlanSummary -Config $Config)
         comparison = $comparison
         logTail = $logTail
+        nearbyActive = ($null -ne $script:LabPeer)
         task = (Get-LabWebTaskStatus -RootDir $RootDir)
     }
 }
@@ -264,22 +362,19 @@ function Get-LabWebCourses {
 
 function Get-LabWebProcesses {
     param($Config = $null)
+    # v5.2.2: 避免同步调用慢速 CIM PerfProc/Get-NetTCPConnection 阻塞单线程 HttpListener（实测曾耗时 >9s）。
     $procs = @()
+    $procMap = @{}
     try {
-        $perf = @{}
-        try {
-            foreach ($row in @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue)) {
-                $perf[[int]$row.IDProcess] = [int]$row.PercentProcessorTime
-            }
-        } catch {}
-        $list = @(Get-Process -ErrorAction SilentlyContinue |
-            Sort-Object WorkingSet64 -Descending | Select-Object -First 30)
+        $allProcs = @(Get-Process -ErrorAction SilentlyContinue)
+        foreach ($p in $allProcs) { $procMap[[int]$p.Id] = [string]$p.ProcessName }
+        $list = @($allProcs | Sort-Object WorkingSet64 -Descending | Select-Object -First 30)
         foreach ($proc in $list) {
-            $isProtected = (Test-LabProtectedProcess -TargetPid ([int]$proc.Id) -Config $Config).protected
-            $cpuPct = if ($perf.ContainsKey([int]$proc.Id)) { $perf[[int]$proc.Id] } else { -1 }
+            $pidVal = [int]$proc.Id
+            $isProtected = (Test-LabProtectedProcess -TargetPid $pidVal -Config $Config).protected
             $procs += @{
-                pid = [int]$proc.Id; name = [string]$proc.ProcessName
-                cpuPercent = $cpuPct
+                pid = $pidVal; name = [string]$proc.ProcessName
+                cpuPercent = -1
                 memoryMB = [math]::Round($proc.WorkingSet64 / 1MB, 0)
                 protected = [bool]$isProtected
             }
@@ -288,11 +383,24 @@ function Get-LabWebProcesses {
     $ports = @()
     try {
         $watch = @(3000, 5173, 8000, 8080, 8888, 9000)
-        foreach ($conn in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-            Where-Object { $watch -contains $_.LocalPort })) {
-            $pname = ""
-            try { $pname = (Get-Process -Id $conn.OwningProcess -ErrorAction Stop).ProcessName } catch {}
-            $ports += @{ port = [int]$conn.LocalPort; pid = [int]$conn.OwningProcess; process = $pname; protected = [bool](Test-LabProtectedProcess -TargetPid ([int]$conn.OwningProcess) -Config $Config).protected }
+        $seen = @{}
+        $netstatExe = Join-Path $env:SystemRoot "System32\netstat.exe"
+        if (Test-Path -LiteralPath $netstatExe -PathType Leaf) {
+            foreach ($line in @(& $netstatExe -ano -p tcp 2>$null)) {
+                if ($line -match '^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$') {
+                    $portNum = [int]$Matches[1]
+                    $ownerPid = [int]$Matches[2]
+                    if ($watch -notcontains $portNum) { continue }
+                    $key = "$portNum-$ownerPid"
+                    if ($seen.ContainsKey($key)) { continue }
+                    $seen[$key] = $true
+                    $pname = if ($procMap.ContainsKey($ownerPid)) { $procMap[$ownerPid] } else { "" }
+                    $ports += @{
+                        port = $portNum; pid = $ownerPid; process = $pname
+                        protected = [bool](Test-LabProtectedProcess -TargetPid $ownerPid -Config $Config).protected
+                    }
+                }
+            }
         }
     } catch {}
     return @{ ok = $true; processes = $procs; ports = $ports }
@@ -317,87 +425,179 @@ function Get-LabWebBackups {
 }
 
 function Invoke-LabLeaveClean {
-    # Leave-Clean：只清理明确的个人痕迹，绝不删作业/文档。DryRun 只列清单。
-    param([switch]$DryRun)
+    # Leave-Clean：只清理明确的个人痕迹，绝不删作业/文档。DryRun 只列清单不写不删。
+    # v5.2.2: 校验外部命令退出码与执行后复查，任何失败项不得记录整体 Success。
+    param(
+        [switch]$DryRun,
+        [string]$RecentDirOverride = "",
+        [string]$PsHistoryOverride = "",
+        [string]$VsCodeStorageOverride = "",
+        [string]$DownloadsDirOverride = "",
+        [switch]$SkipExternalTools
+    )
     $items = [System.Collections.Generic.List[object]]::new()
     $addItem = {
         param([string]$Name, [string]$Target, [scriptblock]$Action)
         $exists = $false
-        try { $exists = [bool](& $Action "check") } catch {}
-        $done = $false; $note = ""
-        if ($exists -and -not $DryRun) {
-            try { & $Action "clean"; $done = $true } catch { $note = $_.Exception.Message }
+        $checkErr = ""
+        try { $exists = [bool](& $Action "check") } catch { $checkErr = $_.Exception.Message }
+        $done = $false
+        $status = if ($checkErr) { "failed" } elseif (-not $exists) { "skipped" } elseif ($DryRun) { "preview" } else { "pending" }
+        $note = if ($checkErr) { "检查失败：$checkErr" } elseif (-not $exists) { "未发现需清理项" } elseif ($DryRun) { "预览模式：将清理（未执行删除）" } else { "" }
+        if ($exists -and -not $DryRun -and -not $checkErr) {
+            try {
+                & $Action "clean"
+                $stillExists = $false
+                try { $stillExists = [bool](& $Action "verify") } catch { $stillExists = $false }
+                if ($stillExists) {
+                    $done = $false
+                    $status = "failed"
+                    $note = "清理后复查仍有残留，可能文件被占用或权限不足"
+                } else {
+                    $done = $true
+                    $status = "cleaned"
+                    $note = "已清理并复查确认"
+                }
+            } catch {
+                $done = $false
+                $status = "failed"
+                $note = $_.Exception.Message
+            }
         }
-        $items.Add(@{ name = $Name; target = $Target; found = $exists; cleaned = $done; note = $note })
+        $items.Add(@{
+            name = $Name; target = $Target; found = $exists; cleaned = $done
+            status = $status; error = $(if ($status -eq "failed") { $note } else { "" }); note = $note
+        })
     }
-    & $addItem "剪贴板" "系统剪贴板" {
-        param($Mode)
-        if ($Mode -eq "check") { return $true }
-        & cmd.exe /c "echo off | clip" 2>$null | Out-Null
-    }
-    & $addItem "Git 全局账号" "~/.gitconfig user.name/user.email" {
-        param($Mode)
-        $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
-        if (-not $git) { return $false }
-        if ($Mode -eq "check") {
-            $n = & $git.Source config --global --get user.name 2>$null
-            $e = & $git.Source config --global --get user.email 2>$null
-            return [bool]($n -or $e)
+    if (-not $SkipExternalTools) {
+        & $addItem "剪贴板" "系统剪贴板" {
+            param($Mode)
+            if ($Mode -eq "check") { return $true }
+            if ($Mode -eq "verify") { return $false }
+            $global:LASTEXITCODE = 0
+            & cmd.exe /c "echo off | clip" 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "clip 命令退出码 $LASTEXITCODE" }
         }
-        & $git.Source config --global --unset user.name 2>$null
-        & $git.Source config --global --unset user.email 2>$null
-    }
-    & $addItem "Git 登录凭据" "Windows 凭据管理器 git:http*" {
-        param($Mode)
-        $targets = @()
-        foreach ($line in @(& cmdkey /list 2>$null)) {
-            if ($line -match 'Target:\s*(git:http.+)$') { $targets += $Matches[1].Trim() }
+        & $addItem "Git 全局账号" "~/.gitconfig user.name/user.email" {
+            param($Mode)
+            $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
+            if (-not $git) { return $false }
+            $n = @(& $git.Source config --global --get user.name 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            $e = @(& $git.Source config --global --get user.email 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($Mode -eq "check" -or $Mode -eq "verify") {
+                return [bool]($n.Count -gt 0 -or $e.Count -gt 0)
+            }
+            if ($n.Count -gt 0) {
+                $global:LASTEXITCODE = 0
+                & $git.Source config --global --unset-all user.name 2>$null
+                if ($LASTEXITCODE -ne 0) { throw "git unset user.name 退出码 $LASTEXITCODE" }
+            }
+            if ($e.Count -gt 0) {
+                $global:LASTEXITCODE = 0
+                & $git.Source config --global --unset-all user.email 2>$null
+                if ($LASTEXITCODE -ne 0) { throw "git unset user.email 退出码 $LASTEXITCODE" }
+            }
         }
-        if ($Mode -eq "check") { return ($targets.Count -gt 0) }
-        foreach ($target in $targets) { & cmdkey "/delete:$target" 2>$null | Out-Null }
+        & $addItem "Git 登录凭据" "Windows 凭据管理器 git:http*" {
+            param($Mode)
+            $targets = @()
+            foreach ($line in @(& cmdkey /list 2>$null)) {
+                if ($line -match 'Target:\s*(git:http.+)$') { $targets += $Matches[1].Trim() }
+            }
+            if ($Mode -eq "check" -or $Mode -eq "verify") { return ($targets.Count -gt 0) }
+            foreach ($target in $targets) {
+                $global:LASTEXITCODE = 0
+                & cmdkey "/delete:$target" 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "cmdkey 删除 $target 失败（退出码 $LASTEXITCODE）" }
+            }
+        }
     }
-    $recentDir = Join-Path $env:APPDATA "Microsoft\Windows\Recent"
+    $recentDir = if ($RecentDirOverride) { $RecentDirOverride } else { Join-Path $env:APPDATA "Microsoft\Windows\Recent" }
     & $addItem "最近文件记录" $recentDir {
         param($Mode)
-        if (-not (Test-Path -LiteralPath $recentDir)) { return $false }
-        if ($Mode -eq "check") { return (@(Get-ChildItem -LiteralPath $recentDir -File -ErrorAction SilentlyContinue).Count -gt 0) }
-        Get-ChildItem -LiteralPath $recentDir -File -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $recentDir -PathType Container)) { return $false }
+        $files = @(Get-ChildItem -LiteralPath $recentDir -File -ErrorAction Stop)
+        if ($Mode -eq "check" -or $Mode -eq "verify") { return ($files.Count -gt 0) }
+        $errs = [System.Collections.Generic.List[string]]::new()
+        foreach ($f in $files) {
+            try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop }
+            catch { $errs.Add("$($f.Name): $($_.Exception.Message)") }
+        }
+        if ($errs.Count -gt 0) { throw ("部分最近文件未能删除：" + ($errs[0])) }
     }
-    $psHist = Join-Path $env:APPDATA "Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
+    $psHist = if ($PsHistoryOverride) { $PsHistoryOverride } else { Join-Path $env:APPDATA "Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt" }
     & $addItem "PowerShell 历史" $psHist {
         param($Mode)
-        if ($Mode -eq "check") { return (Test-Path -LiteralPath $psHist -PathType Leaf) }
-        Remove-Item -LiteralPath $psHist -Force -ErrorAction SilentlyContinue
+        $hasFile = Test-Path -LiteralPath $psHist -PathType Leaf
+        if ($Mode -eq "check" -or $Mode -eq "verify") { return $hasFile }
+        Remove-Item -LiteralPath $psHist -Force -ErrorAction Stop
     }
-    $vscodeStorage = Join-Path $env:APPDATA "Code\User\globalStorage\storage.json"
+    $vscodeStorage = if ($VsCodeStorageOverride) { $VsCodeStorageOverride } else { Join-Path $env:APPDATA "Code\User\globalStorage\storage.json" }
     & $addItem "VS Code 最近记录" $vscodeStorage {
         param($Mode)
         if (-not (Test-Path -LiteralPath $vscodeStorage -PathType Leaf)) { return $false }
-        $raw = [System.IO.File]::ReadAllText($vscodeStorage)
-        if ($Mode -eq "check") { return ($raw -match 'recent|openedPaths|windowsState') }
+        $raw = [System.IO.File]::ReadAllText($vscodeStorage, [System.Text.Encoding]::UTF8)
+        $keys = @("windowsState", "recentlyOpenedPathsList", "backupWorkspaces")
+        if ($Mode -eq "check" -or $Mode -eq "verify") {
+            try {
+                $probeObj = $raw | ConvertFrom-Json -ErrorAction Stop
+                foreach ($k in $keys) {
+                    if ($probeObj.PSObject.Properties[$k]) { return $true }
+                }
+                return $false
+            } catch {
+                if ($Mode -eq "check") { return ($raw -match 'windowsState|recentlyOpenedPathsList|backupWorkspaces') }
+                throw "storage.json 解析失败，未覆盖原文件"
+            }
+        }
         # 只删除最近/窗口状态相关键，解析失败绝不覆盖原文件。
         $obj = $raw | ConvertFrom-Json -ErrorAction Stop
-        foreach ($key in @("windowsState", "recentlyOpenedPathsList", "backupWorkspaces")) {
+        foreach ($key in $keys) {
             if ($obj.PSObject.Properties[$key]) { $obj.PSObject.Properties.Remove($key) }
         }
         $json = $obj | ConvertTo-Json -Depth 10
         [System.IO.File]::WriteAllText($vscodeStorage, $json, (New-Object System.Text.UTF8Encoding($false)))
     }
-    $downloads = Join-Path $env:USERPROFILE "Downloads"
-    & $addItem "临时下载痕迹（仅 .crdownload/.tmp）" $downloads {
+    $downloads = if ($DownloadsDirOverride) { $DownloadsDirOverride } else { Join-Path $env:USERPROFILE "Downloads" }
+    & $addItem "临时下载痕迹（仅 .crdownload/.tmp/.part）" $downloads {
         param($Mode)
-        if (-not (Test-Path -LiteralPath $downloads)) { return $false }
-        $temps = @(Get-ChildItem -LiteralPath $downloads -File -ErrorAction SilentlyContinue |
+        if (-not (Test-Path -LiteralPath $downloads -PathType Container)) { return $false }
+        $temps = @(Get-ChildItem -LiteralPath $downloads -File -ErrorAction Stop |
             Where-Object { $_.Extension -in @(".crdownload", ".tmp", ".part") })
-        if ($Mode -eq "check") { return ($temps.Count -gt 0) }
-        foreach ($temp in $temps) { Remove-Item -LiteralPath $temp.FullName -Force -ErrorAction SilentlyContinue }
+        if ($Mode -eq "check" -or $Mode -eq "verify") { return ($temps.Count -gt 0) }
+        $errs = [System.Collections.Generic.List[string]]::new()
+        foreach ($temp in $temps) {
+            try { Remove-Item -LiteralPath $temp.FullName -Force -ErrorAction Stop }
+            catch { $errs.Add("$($temp.Name): $($_.Exception.Message)") }
+        }
+        if ($errs.Count -gt 0) { throw ("临时下载残留删除失败：" + ($errs[0])) }
     }
+    $foundCount = @($items | Where-Object { $_.found }).Count
+    $cleanedCount = @($items | Where-Object { $_.status -eq "cleaned" }).Count
+    $failedCount = @($items | Where-Object { $_.status -eq "failed" }).Count
     if (-not $DryRun) {
-        [void](Add-LabItemResult -Category "下机收尾" -Name "Leave-Clean 隐私擦除" -Status "Success" -Reason "已执行痕迹清理（不删作业文件），逐项见 Web 返回")
+        if ($failedCount -gt 0) {
+            $st = if ($cleanedCount -gt 0) { "Partial" } else { "Failed" }
+            [void](Add-LabItemResult -Category "下机收尾" -Name "Leave-Clean 隐私擦除" -Status $st -Reason "成功 $cleanedCount 项，失败 $failedCount 项（未删作业文件）")
+        } else {
+            [void](Add-LabItemResult -Category "下机收尾" -Name "Leave-Clean 隐私擦除" -Status "Success" -Reason "已清理 $cleanedCount 项并复查通过（不删作业文件）")
+        }
     }
-    return @{ ok = $true; implemented = $true; dryRun = [bool]$DryRun; items = @($items)
-              message = if ($DryRun) { "预览完成，未删除任何内容" } else { "Leave-Clean 已执行，作业文件未动" } }
+    $overallOk = if ($DryRun) { ($failedCount -eq 0) } else { ($failedCount -eq 0) }
+    $msg = if ($DryRun) {
+        if ($failedCount -gt 0) { "预览完成但有 $failedCount 项检查失败，未删除任何内容" }
+        else { "预览完成：发现 $foundCount 项可清理痕迹，未删除任何内容" }
+    } elseif ($failedCount -gt 0) {
+        "Leave-Clean 未完全成功：已清理 $cleanedCount 项，失败 $failedCount 项（详见逐项结果，作业文件未动）"
+    } else {
+        "Leave-Clean 已执行并复查通过：已清理 $cleanedCount 项，作业文件未动"
+    }
+    return @{
+        ok = $overallOk; implemented = $true; dryRun = [bool]$DryRun
+        partial = (-not $DryRun -and $failedCount -gt 0 -and $cleanedCount -gt 0)
+        summary = @{ total = $items.Count; found = $foundCount; cleaned = $cleanedCount; failed = $failedCount }
+        items = @($items); message = $msg
+    }
 }
 
 function Get-LabDropDir {
@@ -668,14 +868,7 @@ function Stop-LabLanDrop {
         $script:LabLanState.Running = $false
         try { $script:LabLanState.Listener.Stop() } catch {}
         $script:LabLanState = $null
-$script:LabLanTexts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
-$script:LabMirrorBenchCache = $null
-$script:LabMirrorBenchCacheAt = $null
-$script:LabEnvCache = $null
-$script:LabEnvCacheAt = $null
-$script:LabWebMetricsCache = $null
-$script:LabWebCpuCounter = $null
-$script:LabWebMetricsWorker = $null
+        $script:LabLanTexts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         return @{ ok = $true; implemented = $true; running = $false; message = "秒传已停止" }
     }
     return @{ ok = $true; implemented = $true; running = $false; message = "秒传未在运行" }
@@ -821,10 +1014,7 @@ function Get-LabWebTaskStatus {
                 if (((Get-Date) - [datetime]::Parse([string]$st.updated)).TotalSeconds -gt 120) { $state = "interrupted" }
             } catch {}
         }
-        $tail = @()
-        if (Test-Path -LiteralPath $paths.Log -PathType Leaf) {
-            $tail = @(Get-Content -LiteralPath $paths.Log -Tail 80 -Encoding UTF8 -ErrorAction SilentlyContinue)
-        }
+        $tail = @(Get-LabPlainTextTail -Path $paths.Log -TailLines 80)
         $total = [int]$st.total
         $percent = [int]$st.percent
         if ($queueSnapshot.Count -gt 0) {
@@ -866,10 +1056,18 @@ function Start-LabQueuedTasks {
             } catch {}
         }
         $hasActive = $false
+        if ($runnerAlive -and -not $queue) { throw "队列读取失败，已停止追加" }
         if ($queue) {
             $hasActive = (@($queue.tasks | Where-Object { $_.state -in @("pending", "running") }).Count -gt 0)
         }
         $fresh = $false
+        if ($runnerAlive -and $Kind -in @("storeInstall","desktopPlan","removeSelected")) {
+            foreach ($newTask in $taskList) {
+                if (@($queue.tasks | Where-Object { $_.state -in @("pending","running") -and $_.label -eq $newTask.label }).Count) {
+                    throw "队列中已有 $($newTask.label)，本次未重复提交"
+                }
+            }
+        }
         if (-not $queue -or (-not $hasActive -and -not $runnerAlive)) {
             $queue = @{
                 kind = $Kind; mainScript = $MainScript
@@ -882,9 +1080,10 @@ function Start-LabQueuedTasks {
             } catch {}
         } else {
             if (-not $runnerAlive) {
-                # runner 已死但队列有残留：running 项标记 failed，pending 项保留待新 runner 执行。
+                # 不让新提交的应用任务意外触发中断前的卸载、优化或安装。
                 foreach ($task in @($queue.tasks)) {
                     if ($task.state -eq "running") { $task.state = "failed" }
+                    if ($task.state -eq "pending") { $task.state = "cancelled" }
                 }
             }
             $queue.kind = $Kind
@@ -1230,8 +1429,91 @@ function Get-LabUsbRoot {
     throw "未检测到 U 盘，请插入后重试或填写 U 盘路径"
 }
 
+function ConvertFrom-LabJsoncSafe {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    # 剥离 // 和 /* */ 注释（尽量不破坏引号内字符）以及尾随逗号，以便解析 VS Code settings.json
+    $sb = New-Object System.Text.StringBuilder
+    $inStr = $false; $esc = $false; $i = 0; $len = $Text.Length
+    while ($i -lt $len) {
+        $ch = $Text[$i]
+        if ($inStr) {
+            [void]$sb.Append($ch)
+            if ($esc) { $esc = $false }
+            elseif ($ch -eq '\') { $esc = $true }
+            elseif ($ch -eq '"') { $inStr = $false }
+            $i++; continue
+        }
+        if ($ch -eq '"') { $inStr = $true; [void]$sb.Append($ch); $i++; continue }
+        if ($ch -eq '/' -and ($i + 1) -lt $len) {
+            $next = $Text[$i + 1]
+            if ($next -eq '/') {
+                $i += 2
+                while ($i -lt $len -and $Text[$i] -ne "`n" -and $Text[$i] -ne "`r") { $i++ }
+                continue
+            }
+            if ($next -eq '*') {
+                $i += 2
+                while (($i + 1) -lt $len -and -not ($Text[$i] -eq '*' -and $Text[$i + 1] -eq '/')) { $i++ }
+                $i += 2; continue
+            }
+        }
+        [void]$sb.Append($ch); $i++
+    }
+    $clean = [regex]::Replace($sb.ToString(), ',\s*([}\]])', '$1')
+    return ($clean | ConvertFrom-Json -ErrorAction Stop)
+}
+
+function Get-LabSafeVsCodeSettings {
+    # 仅导出白名单允许的非敏感编辑器/外观/基础开发配置，绝不复制含代理密码/API Key/Token 的项。
+    param([string]$SettingsPath)
+    if (-not (Test-Path -LiteralPath $SettingsPath -PathType Leaf)) {
+        return @{ ok = $false; data = $null; kept = 0; skipped = 0; reason = "未找到 VS Code settings.json" }
+    }
+    $raw = [System.IO.File]::ReadAllText($SettingsPath, [System.Text.Encoding]::UTF8)
+    $parsed = $null
+    try { $parsed = ConvertFrom-LabJsoncSafe -Text $raw } catch {
+        return @{ ok = $false; data = $null; kept = 0; skipped = 0; reason = "settings.json 解析失败，出于安全原因已跳过原始文件复制" }
+    }
+    if (-not $parsed) {
+        return @{ ok = $false; data = $null; kept = 0; skipped = 0; reason = "settings.json 内容为空" }
+    }
+    $allowedPrefixes = @(
+        "editor.", "files.autoSave", "files.encoding", "files.eol", "files.trimTrailingWhitespace",
+        "files.insertFinalNewline", "workbench.colorTheme", "workbench.iconTheme", "workbench.startupEditor",
+        "workbench.fontAliasing", "terminal.integrated.font", "terminal.integrated.cursor",
+        "terminal.integrated.scrollback", "window.zoomLevel", "explorer.compactFolders",
+        "explorer.confirmDelete", "explorer.confirmDragAndDrop"
+    )
+    $sensitivePattern = '(?i)token|secret|password|passwd|apikey|api_key|api-key|auth|credential|proxy|cookie|bearer|private|license|account|session'
+    $safeObj = [ordered]@{}
+    $kept = 0; $skipped = 0
+    foreach ($prop in $parsed.PSObject.Properties) {
+        $k = [string]$prop.Name
+        if ($k -match $sensitivePattern) { $skipped++; continue }
+        $isAllowed = $false
+        foreach ($pfx in $allowedPrefixes) {
+            if ($k -eq $pfx -or ($pfx.EndsWith(".") -and $k.StartsWith($pfx, [System.StringComparison]::OrdinalIgnoreCase))) {
+                $isAllowed = $true; break
+            }
+        }
+        if (-not $isAllowed) { $skipped++; continue }
+        $valJson = ""
+        try { $valJson = ($prop.Value | ConvertTo-Json -Depth 4 -Compress) } catch { $skipped++; continue }
+        if ($valJson -match $sensitivePattern) { $skipped++; continue }
+        $safeObj[$k] = $prop.Value
+        $kept++
+    }
+    return @{ ok = $true; data = $safeObj; kept = $kept; skipped = $skipped; reason = "" }
+}
+
 function Export-LabProfileCapsule {
-    param($Body)
+    param(
+        $Body,
+        [string]$SettingsPathOverride = "",
+        [string[]]$TemplateRootsOverride = $null,
+        [switch]$SkipExternalCommands
+    )
     $usb = Get-LabUsbRoot -Requested ([string]$Body.usbPath)
     $dest = Join-Path $usb "LabProfile.zip"
     if ((Test-Path -LiteralPath $dest) -and -not $Body.confirm) {
@@ -1240,21 +1522,32 @@ function Export-LabProfileCapsule {
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("LabProfile_" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     $included = [System.Collections.Generic.List[string]]::new()
+    $skippedNotes = [System.Collections.Generic.List[string]]::new()
     try {
-        $settings = Join-Path $env:APPDATA "Code\User\settings.json"
+        $settings = if ($SettingsPathOverride) { $SettingsPathOverride } else { Join-Path $env:APPDATA "Code\User\settings.json" }
         if (Test-Path -LiteralPath $settings -PathType Leaf) {
-            New-Item -ItemType Directory -Path (Join-Path $stage "vscode") -Force | Out-Null
-            Copy-Item -LiteralPath $settings -Destination (Join-Path $stage "vscode\settings.json")
-            $included.Add("VS Code settings.json")
+            $safeRes = Get-LabSafeVsCodeSettings -SettingsPath $settings
+            if ($safeRes.ok -and $safeRes.kept -gt 0) {
+                New-Item -ItemType Directory -Path (Join-Path $stage "vscode") -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $stage "vscode\settings.json"),
+                    ($safeRes.data | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+                $included.Add("VS Code 白名单设置（保留 $($safeRes.kept) 项，跳过非白名单/敏感 $($safeRes.skipped) 项）")
+            } elseif ($safeRes.ok) {
+                $skippedNotes.Add("VS Code settings.json 无命中白名单的项（跳过 $($safeRes.skipped) 项）")
+            } else {
+                $skippedNotes.Add($safeRes.reason)
+            }
         }
         $extensions = @()
-        $code = Get-Command "code.cmd" -ErrorAction SilentlyContinue
-        if (-not $code) { $code = Get-Command "code" -ErrorAction SilentlyContinue }
-        if ($code) { try { $extensions = @(& $code.Source --list-extensions 2>$null) } catch {} }
-        if ($extensions.Count -eq 0) {
-            $extDir = Join-Path $env:USERPROFILE ".vscode\extensions"
-            if (Test-Path -LiteralPath $extDir) {
-                $extensions = @(Get-ChildItem -LiteralPath $extDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        if (-not $SkipExternalCommands) {
+            $code = Get-Command "code.cmd" -ErrorAction SilentlyContinue
+            if (-not $code) { $code = Get-Command "code" -ErrorAction SilentlyContinue }
+            if ($code) { try { $extensions = @(& $code.Source --list-extensions 2>$null) } catch {} }
+            if ($extensions.Count -eq 0) {
+                $extDir = Join-Path $env:USERPROFILE ".vscode\extensions"
+                if (Test-Path -LiteralPath $extDir) {
+                    $extensions = @(Get-ChildItem -LiteralPath $extDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+                }
             }
         }
         New-Item -ItemType Directory -Path (Join-Path $stage "vscode") -Force | Out-Null
@@ -1262,35 +1555,58 @@ function Export-LabProfileCapsule {
             (New-Object System.Text.UTF8Encoding($false)))
         $included.Add("VS Code 扩展清单（$($extensions.Count) 项）")
         $gitLines = [System.Collections.Generic.List[string]]::new()
-        $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
-        if ($git) {
-            foreach ($line in @(& $git.Source config --global --list 2>$null)) {
-                if ($line -match '(?i)token|password|credential|secret|auth') { continue }
-                if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=') { $gitLines.Add($line) }
+        if (-not $SkipExternalCommands) {
+            $git = Get-Command "git.exe" -ErrorAction SilentlyContinue
+            if ($git) {
+                foreach ($line in @(& $git.Source config --global --list 2>$null)) {
+                    if ($line -match '(?i)token|password|credential|secret|auth|proxy') { continue }
+                    if ($line -match '^(user\.name|user\.email|core\.editor|core\.autocrlf|init\.defaultbranch|pull\.rebase)=') { $gitLines.Add($line) }
+                }
             }
         }
         [System.IO.File]::WriteAllText((Join-Path $stage "git-config.txt"), ($gitLines -join "`r`n"),
             (New-Object System.Text.UTF8Encoding($false)))
-        $included.Add("Git 非敏感配置（$($gitLines.Count) 项，已过滤凭据/密钥）")
-        foreach ($tplRoot in @((Join-Path ([Environment]::GetFolderPath("Desktop")) "AlgoTemplates"),
-                               (Join-Path $env:USERPROFILE "LabTemplates"))) {
-            if (Test-Path -LiteralPath $tplRoot) {
-                $tplDest = Join-Path $stage ("templates\" + (Split-Path -Leaf $tplRoot))
-                New-Item -ItemType Directory -Path $tplDest -Force | Out-Null
-                Get-ChildItem -LiteralPath $tplRoot -File -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Length -lt 5MB } | ForEach-Object {
-                        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $tplDest $_.Name) -Force
-                    }
-                $included.Add("代码模板：$(Split-Path -Leaf $tplRoot)")
-            }
+        $included.Add("Git 非敏感配置（$($gitLines.Count) 项，已按白名单过滤）")
+        $allowedTplExts = @(".cpp", ".cc", ".c", ".h", ".hpp", ".py", ".java", ".js", ".ts", ".html", ".css", ".md", ".txt")
+        $tplRoots = if ($null -ne $TemplateRootsOverride) { $TemplateRootsOverride } else {
+            @((Join-Path ([Environment]::GetFolderPath("Desktop")) "AlgoTemplates"),
+              (Join-Path $env:USERPROFILE "LabTemplates"))
         }
-        $manifest = @{ created = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"); included = @($included)
-                       note = "不包含任何密钥/Token/凭据" }
+        $tplCountTotal = 0
+        foreach ($tplRoot in $tplRoots) {
+            if (-not $tplRoot -or -not (Test-Path -LiteralPath $tplRoot -PathType Container)) { continue }
+            $rootAttrs = (Get-Item -LiteralPath $tplRoot -Force).Attributes
+            if ($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+                $skippedNotes.Add("模板目录为链接已跳过：$tplRoot"); continue
+            }
+            $tplDest = Join-Path $stage ("templates\" + (Split-Path -Leaf $tplRoot))
+            $copiedHere = 0
+            foreach ($f in @(Get-ChildItem -LiteralPath $tplRoot -File -ErrorAction SilentlyContinue)) {
+                if ($tplCountTotal -ge 50) { break }
+                if ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                if ($f.Length -gt 512KB) { continue }
+                if ($allowedTplExts -notcontains $f.Extension.ToLowerInvariant()) { continue }
+                if ($f.Name -match '(?i)secret|token|password|passwd|credential|apikey|\.env|private|key') { continue }
+                if (-not (Test-Path -LiteralPath $tplDest)) { New-Item -ItemType Directory -Path $tplDest -Force | Out-Null }
+                Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $tplDest $f.Name) -Force
+                $copiedHere++; $tplCountTotal++
+            }
+            if ($copiedHere -gt 0) { $included.Add("代码模板：$(Split-Path -Leaf $tplRoot)（白名单 $copiedHere 个文件）") }
+        }
+        $manifest = @{
+            schema = "labboost.profile-capsule/2"
+            created = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            included = @($included)
+            skipped = @($skippedNotes)
+            note = "仅包含白名单安全字段与模板，不含任何密钥/Token/代理凭据"
+        }
         [System.IO.File]::WriteAllText((Join-Path $stage "manifest.json"), ($manifest | ConvertTo-Json -Depth 4),
             (New-Object System.Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
         Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $dest -CompressionLevel Optimal
-        return @{ ok = $true; implemented = $true; message = "配置胶囊已导出：$dest（$($included -join "；")）"; data = @{ zip = $dest } }
+        $msg = "配置胶囊已导出：$dest（$($included -join '；')）"
+        if ($skippedNotes.Count -gt 0) { $msg += "；跳过提示：$($skippedNotes -join '；')" }
+        return @{ ok = $true; implemented = $true; message = $msg; data = @{ zip = $dest; included = @($included); skipped = @($skippedNotes) } }
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1491,7 +1807,7 @@ function Get-LabNetworkInfo {
 }
 
 function Invoke-LabToolVersionProbe {
-    param([string[]]$Candidates, [string[]]$VersionArgs)
+    param([string[]]$Candidates, [string[]]$VersionArgs, [int]$TimeoutMs = 2500)
     foreach ($candidate in $Candidates) {
         $exe = $null
         if ($candidate -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
@@ -1513,14 +1829,16 @@ function Invoke-LabToolVersionProbe {
                 $proc = Start-Process -FilePath $exe -ArgumentList $VersionArgs -PassThru -WindowStyle Hidden `
                     -RedirectStandardOutput $outFile -RedirectStandardError $errFile
             }
-            if (-not $proc.WaitForExit(2500)) {
+            if (-not $proc.WaitForExit($TimeoutMs)) {
                 try { $proc.Kill() } catch {}
-                return @{ installed = $true; version = ""; note = "版本探测超时（2.5 秒），已终止探测进程" }
+                return @{ installed = $true; ready = $false; state = "timeout"; version = ""; note = "版本探测超时（$([math]::Round($TimeoutMs/1000.0,1)) 秒），未就绪" }
             }
+            $exitCode = 0
+            try { $exitCode = [int]$proc.ExitCode } catch { $exitCode = 0 }
             $lines = @()
             foreach ($f in @($outFile, $errFile)) {
                 if (Test-Path -LiteralPath $f) {
-                    $lines += @(Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue)
+                    $lines += @(Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { [string]$_ })
                 }
             }
             $version = ""
@@ -1529,19 +1847,26 @@ function Invoke-LabToolVersionProbe {
                 if ($trimmed) { $version = $trimmed; break }
             }
             if ($version.Length -gt 90) { $version = $version.Substring(0, 90) }
-            return @{ installed = $true; version = $version; note = "" }
+            if ($exitCode -ne 0) {
+                return @{ installed = $true; ready = $false; state = "error"; version = ""; note = "版本命令退出码 $exitCode" }
+            }
+            if ([string]::IsNullOrWhiteSpace($version)) {
+                return @{ installed = $true; ready = $false; state = "error"; version = ""; note = "未返回版本输出" }
+            }
+            return @{ installed = $true; ready = $true; state = "ready"; version = $version; note = "" }
         } catch {
-            return @{ installed = $true; version = ""; note = "版本探测失败：$($_.Exception.Message)" }
+            return @{ installed = $true; ready = $false; state = "error"; version = ""; note = "版本探测异常：$($_.Exception.Message)" }
         } finally {
             Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
         }
     }
-    return @{ installed = $false; version = ""; note = "" }
+    return @{ installed = $false; ready = $false; state = "missing"; version = ""; note = "未检测到可执行文件" }
 }
 
 function Get-LabEnvInfo {
-    if ($script:LabEnvCache -and $script:LabEnvCacheAt -and
+    param([switch]$ForceRefresh)
+    if (-not $ForceRefresh -and $script:LabEnvCache -and $script:LabEnvCacheAt -and
         ((Get-Date) - $script:LabEnvCacheAt).TotalSeconds -lt 60) {
         return $script:LabEnvCache
     }
@@ -1556,14 +1881,87 @@ function Get-LabEnvInfo {
         @{ id = "gcc"; name = "GCC"; candidates = @("gcc.exe"); args = @("--version") },
         @{ id = "vscode"; name = "VS Code"; candidates = $vscodePaths; args = @("--version") }
     )
-    $tools = @()
+    # v5.2.2: 并发探测全部 6 个工具，避免单线程串行耗时近 7 秒阻塞 HttpListener。
+    $pool = [runspacefactory]::CreateRunspacePool(1, $defs.Count)
+    $pool.Open()
+    $probeWorker = {
+        param($Def)
+        $candidates = @($Def.candidates)
+        $versionArgs = @($Def.args)
+        foreach ($candidate in $candidates) {
+            $exe = $null
+            if ($candidate -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+                $exe = $candidate
+            } else {
+                $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+                if ($cmd) { $exe = $cmd.Source }
+            }
+            if (-not $exe) { continue }
+            $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ("labver_" + [guid]::NewGuid().ToString("N") + ".out")
+            $errFile = $outFile + ".err"
+            try {
+                if ($exe -match '\.(cmd|bat)$') {
+                    $quoted = '"' + $exe + '" ' + ($versionArgs -join " ")
+                    $proc = Start-Process -FilePath (Join-Path $env:SystemRoot "System32\cmd.exe") `
+                        -ArgumentList @("/c", $quoted) -PassThru -WindowStyle Hidden `
+                        -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+                } else {
+                    $proc = Start-Process -FilePath $exe -ArgumentList $versionArgs -PassThru -WindowStyle Hidden `
+                        -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+                }
+                if (-not $proc.WaitForExit(2500)) {
+                    try { $proc.Kill() } catch {}
+                    return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $true; ready = $false; state = "timeout"; version = ""; note = "版本探测超时（2.5 秒）" }
+                }
+                $exitCode = 0
+                try { $exitCode = [int]$proc.ExitCode } catch { $exitCode = 0 }
+                $lines = @()
+                foreach ($f in @($outFile, $errFile)) {
+                    if (Test-Path -LiteralPath $f) {
+                        $lines += @(Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { [string]$_ })
+                    }
+                }
+                $version = ""
+                foreach ($line in $lines) {
+                    $trimmed = ([string]$line).Trim()
+                    if ($trimmed) { $version = $trimmed; break }
+                }
+                if ($version.Length -gt 90) { $version = $version.Substring(0, 90) }
+                if ($exitCode -ne 0) {
+                    return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $true; ready = $false; state = "error"; version = ""; note = "版本命令退出码 $exitCode" }
+                }
+                if ([string]::IsNullOrWhiteSpace($version)) {
+                    return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $true; ready = $false; state = "error"; version = ""; note = "未返回版本输出" }
+                }
+                return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $true; ready = $true; state = "ready"; version = $version; note = "" }
+            } catch {
+                return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $true; ready = $false; state = "error"; version = ""; note = "探测异常：$($_.Exception.Message)" }
+            } finally {
+                Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+        return @{ id = [string]$Def.id; name = [string]$Def.name; installed = $false; ready = $false; state = "missing"; version = ""; note = "未检测到可执行文件" }
+    }
+    $jobs = @()
     foreach ($def in $defs) {
-        $probe = Invoke-LabToolVersionProbe -Candidates $def.candidates -VersionArgs $def.args
-        $tools += @{
-            id = $def.id; name = $def.name
-            installed = [bool]$probe.installed; version = [string]$probe.version
+        $ps = [powershell]::Create(); $ps.RunspacePool = $pool
+        [void]$ps.AddScript($probeWorker).AddArgument($def)
+        $jobs += @{ Def = $def; PS = $ps; Handle = $ps.BeginInvoke() }
+    }
+    $tools = @()
+    foreach ($job in $jobs) {
+        try {
+            $item = $job.PS.EndInvoke($job.Handle) | Select-Object -First 1
+            if ($item) { $tools += $item }
+            else { $tools += @{ id = [string]$job.Def.id; name = [string]$job.Def.name; installed = $false; ready = $false; state = "error"; version = ""; note = "探测无结果" } }
+        } catch {
+            $tools += @{ id = [string]$job.Def.id; name = [string]$job.Def.name; installed = $false; ready = $false; state = "error"; version = ""; note = $_.Exception.Message }
+        } finally {
+            try { $job.PS.Dispose() } catch {}
         }
     }
+    try { $pool.Close(); $pool.Dispose() } catch {}
     $result = @{ ok = $true; tools = $tools }
     $script:LabEnvCache = $result
     $script:LabEnvCacheAt = Get-Date
@@ -1757,9 +2155,57 @@ function Invoke-LabScenarioApply {
     return $result
 }
 
+function New-LabQuickTasks {
+    param($Body,[bool]$HasWinGet)
+    if ($Body.confirm -isnot [bool] -or -not $Body.confirm) { throw "操作需要明确确认" }
+    if ($Body.action -eq "desktopPlan") {
+        $style = [string]$Body.style
+        $styles = @{ glass="晴空玻璃"; night="夜间柔光"; lite="轻快模式"; restore="还原桌面" }
+        if (-not $styles.ContainsKey($style)) { throw "未知桌面方案" }
+        if ($Body.clean -isnot [bool] -or ($style -eq "restore" -and $Body.clean)) { throw "清理选项无效" }
+        @{ label=$styles[$style]; args=@("-DesktopPlan",$style,"-Yes") }
+        if ($Body.clean) { @{ label="自动清理已知捆绑软件"; args=@("-DesktopPlan","clean","-Yes") } }
+        return
+    }
+    $apps = @(Get-LabStoreApps)
+    $ids = @($Body.ids)
+    if ($Body.action -ne "storeInstall" -or $ids.Count -lt 1 -or $ids.Count -gt $apps.Count) { throw "应用选择无效" }
+    if ($Body.launch -isnot [bool] -or ($Body.launch -and ($ids.Count -ne 1 -or $ids[0] -ne "pcl"))) { throw "仅支持单独启动 PCL2" }
+    $seen = @{}
+    foreach ($id in $ids) {
+        if ($id -isnot [string] -or $id -notin $apps.id) { throw "未知应用编号" }
+        if ($seen[$id]) { continue }
+        $seen[$id] = $true
+        $app = $apps | Where-Object { $_.id -eq $id } | Select-Object -First 1
+        if ($app.package -and -not $HasWinGet) { throw "未找到 WinGet，请安装应用安装程序。PCL2 可单独使用" }
+        $arguments = @("-StoreApp",$app.id,"-Yes")
+        if ($Body.launch) { $arguments += "-OpenPcl" }
+        @{ label=$app.name; args=$arguments }
+    }
+}
+
 function Invoke-LabWebAction {
     param($Body, $Config, [string]$RootDir, [string]$PackageRoot, [string]$CacheDir, [bool]$IsAdmin, [string]$MainScriptPath = "")
     $action = [string]$Body.action
+    if ($action -eq "openUninstall") {
+        if ($Body.confirm -isnot [bool] -or -not $Body.confirm) { throw "需要确认" }
+        Start-Process -FilePath (Join-Path $env:SystemRoot "System32\control.exe") -ArgumentList "appwiz.cpl" -ErrorAction Stop
+        return @{ok=$true; implemented=$true; message="已请求打开 Windows 程序和功能"}
+    }
+    if ($action -in @("storeInstall","desktopPlan","removeSelected")) {
+        try {
+            if ($action -eq "removeSelected") {
+                if (-not $IsAdmin -or $script:LabSafeMode) { throw "当前权限或安全模式不允许自动卸载" }
+                $tasks = @(New-LabRemovalTask $Body)
+            } else {
+                $tasks = @(New-LabQuickTasks -Body $Body -HasWinGet ([bool](Get-LabWinGetPath)))
+            }
+            if ($action -eq "desktopPlan" -and $Body.clean -and (-not $IsAdmin -or $script:LabSafeMode)) { throw "自动清理需管理员并退出安全模式，请取消勾选" }
+            $mainScript = if ($MainScriptPath) { $MainScriptPath } else { Join-Path $RootDir "LabBoost.ps1" }
+            if (-not (Test-Path -LiteralPath $mainScript -PathType Leaf)) { throw "找不到主脚本" }
+            return Start-LabQueuedTasks -RootDir $RootDir -MainScript $mainScript -Kind $action -Tasks $tasks
+        } catch { return @{ ok=$false; implemented=$true; message=$_.Exception.Message } }
+    }
     switch ($action) {
         "arm" {
             if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "一键武装需要 confirm=true 二次确认" } }
@@ -1780,11 +2226,37 @@ function Invoke-LabWebAction {
             return Start-LabQueuedTasks -RootDir $RootDir -MainScript $mainScript -Kind "course" -Tasks $tasks
         }
         "homework" {
-            $zip = Invoke-LabHomeworkPackager -SourceDir ([string]$Body.sourceDir) `
+            $hwRes = Invoke-LabHomeworkPackager -SourceDir ([string]$Body.sourceDir) `
                 -StudentId ([string]$Body.studentId) -Name ([string]$Body.name) `
-                -Experiment ([string]$Body.experiment) -SyncUsb:([bool]$Body.syncUsb) -NonInteractive
-            if ($zip) { return @{ ok = $true; implemented = $true; message = "作业包已生成：$zip"; data = @{ zip = [string]$zip } } }
-            return @{ ok = $false; implemented = $true; message = "作业打包失败，原因见日志（目录/学号/姓名必填）" }
+                -Experiment ([string]$Body.experiment) -SyncUsb:([bool]$Body.syncUsb) -NonInteractive -ReturnDetails
+            if ($hwRes -and $hwRes.PackageOk) {
+                $usbWarn = ($hwRes.UsbRequested -and $hwRes.UsbStatus -in @("failed", "no_usb"))
+                $msg = if ($usbWarn) {
+                    "作业已成功打包到桌面，但 U 盘同步未完成（详见下方分离结果与警告）"
+                } elseif ($hwRes.UsbStatus -eq "copied") {
+                    "作业打包成功，并已同步复制到 U 盘"
+                } else {
+                    "作业打包成功，已保存到桌面"
+                }
+                return @{
+                    ok = $true; implemented = $true; partial = [bool]$usbWarn
+                    message = $msg
+                    homework = @{
+                        packageOk = [bool]$hwRes.PackageOk
+                        zipPath = [string]$hwRes.ZipPath
+                        addedCount = [int]$hwRes.AddedCount
+                        excludedCount = [int]$hwRes.ExcludedCount
+                        failedFiles = @($hwRes.FailedFiles)
+                        usbRequested = [bool]$hwRes.UsbRequested
+                        usbStatus = [string]$hwRes.UsbStatus
+                        usbPath = [string]$hwRes.UsbPath
+                        usbMessage = [string]$hwRes.UsbMessage
+                    }
+                    data = @{ zip = [string]$hwRes.ZipPath; usbStatus = [string]$hwRes.UsbStatus; usbPath = [string]$hwRes.UsbPath }
+                }
+            }
+            $errReason = if ($hwRes -and $hwRes.Error) { [string]$hwRes.Error } else { "作业打包失败，原因见日志（目录/学号/姓名必填）" }
+            return @{ ok = $false; implemented = $true; message = $errReason }
         }
         "leaveClean" {
             return Invoke-LabLeaveClean -DryRun:([bool]$Body.dryRun)
@@ -1952,6 +2424,8 @@ function Start-LabWebUI {
     $htmlBytes = $null
     if (Test-Path -LiteralPath $indexPath -PathType Leaf) {
         $htmlBytes = [System.IO.File]::ReadAllBytes($indexPath)
+    } elseif ($script:LabWebHtmlText) {
+        $htmlBytes = [System.Text.Encoding]::UTF8.GetBytes([string]$script:LabWebHtmlText)
     } elseif ($script:LabWebHtmlBase64) {
         $htmlBytes = [Convert]::FromBase64String($script:LabWebHtmlBase64)
     } else {
@@ -1971,12 +2445,15 @@ function Start-LabWebUI {
         return $false
     }
     $script:LabWebState = @{ Port = $port; Token = $token; Url = "${prefix}?token=$token" }
+    $verText = if ($Config -and $Config.meta -and $Config.meta.version) { [string]$Config.meta.version } else { "5.4.0" }
     Write-Host ""
-    Write-Host "  LabBoost v5.2.1 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
+    Write-Host "  LabBoost v$verText 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
     Write-Host "  地址: $($script:LabWebState.Url)" -ForegroundColor Cyan
     Write-Host "  关闭此窗口或按 Ctrl+C 停止；命令行 TUI 请用 -Cli。" -ForegroundColor Gray
-    try { Start-Process $script:LabWebState.Url } catch {
-        Write-Host "  浏览器自动打开失败，请手动复制上方地址。" -ForegroundColor Yellow
+    if ($env:LABBOOST_NO_BROWSER -ne "1") {
+        try { Start-Process $script:LabWebState.Url } catch {
+            Write-Host "  浏览器自动打开失败，请手动复制上方地址。" -ForegroundColor Yellow
+        }
     }
     try {
         while ($listener.IsListening) {
@@ -2002,9 +2479,29 @@ function Start-LabWebUI {
                     continue
                 }
                 switch ($path) {
+                    "/api/studio" {
+                        if ($method -ne "POST" -or -not $context.Request.Headers["X-LabBoost-Token"]) {
+                            Send-LabWebJson $context 405 @{ok=$false;message="请从本机控制台开启"}; break
+                        }
+                        $studioRoot = Join-Path (Split-Path -Parent $RootDir) "studio"
+                        $node = Join-Path $studioRoot "runtime\node.exe"
+                        $entry = Join-Path $studioRoot "server.js"
+                        if (!(Test-Path -LiteralPath $entry -PathType Leaf) -or !(Test-Path -LiteralPath $node -PathType Leaf)) {
+                            Send-LabWebJson $context 404 @{ok=$false;message="请完整解压 Nene OS 便携包，或直接双击 Nene-OS.cmd"}; break
+                        }
+                        if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ne "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088") {
+                            Send-LabWebJson $context 409 @{ok=$false;message="运行环境校验失败，请重新解压"}; break
+                        }
+                        Start-Process -FilePath $node -WorkingDirectory $studioRoot -ArgumentList "server.js"
+                        Send-LabWebJson $context 200 @{ok=$true}
+                    }
                     "/api/status" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
                         Send-LabWebJson $context 200 (Get-LabWebMetrics -Config $Config -RootDir $RootDir -IsAdmin $IsAdmin)
+                    }
+                    "/api/store" {
+                        if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok=$false; message="仅 GET" }; break }
+                        Send-LabWebJson $context 200 @{ ok=$true; apps=@(Get-LabStoreApps); winget=[bool](Get-LabWinGetPath) }
                     }
                     "/api/courses" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
@@ -2017,6 +2514,26 @@ function Start-LabWebUI {
                     "/api/backups" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
                         Send-LabWebJson $context 200 (Get-LabWebBackups -RootDir $RootDir)
+                    }
+                    "/api/cleanup/preview" {
+                        if ($method -ne "GET") { Send-LabWebJson $context 405 @{ok=$false;message="仅 GET"}; break }
+                        Send-LabWebJson $context 200 @{ok=$true; items=(@(Get-LabRemovalPreview -Config $Config)+@(Get-LabBundleClues)); canRemove=($IsAdmin -and -not $script:LabSafeMode)}
+                    }
+                    "/api/nearby" {
+                        if ($method -eq "GET") { Send-LabWebJson $context 200 (Get-LabPeerStatus) }
+                        elseif ($method -eq "POST" -and $context.Request.Headers["X-LabBoost-Token"]) {
+                            $raw = Read-LabWebBody -Context $context -MaxBytes 4096
+                            $command = [Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
+                            Send-LabWebJson $context 200 (Invoke-LabPeerControl $command)
+                        } else { Send-LabWebJson $context 405 @{ok=$false;message="请使用本机控制台"} }
+                    }
+                    "/api/nearby/send" {
+                        if ($method -ne "POST" -or -not $context.Request.Headers["X-LabBoost-Token"]) {
+                            Send-LabWebJson $context 405 @{ok=$false;message="仅允许本机提交文件"}; break
+                        }
+                        if (-not $script:LabPeer) { Send-LabWebJson $context 409 @{ ok=$false;message="请先开启同学互传" }; break }
+                        # 请求的流与响应交给发送线程，主循环可继续处理进度、接收及停止。
+                        $script:LabPeer.Send($context,[string]$context.Request.Headers["X-LabBoost-Peer"])
                     }
                     "/api/lan" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
@@ -2100,7 +2617,8 @@ function Start-LabWebUI {
                     }
                     "/api/env" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
-                        Send-LabWebJson $context 200 (Get-LabEnvInfo)
+                        $forceEnv = ([string]$context.Request.QueryString["refresh"] -eq "1")
+                        Send-LabWebJson $context 200 (Get-LabEnvInfo -ForceRefresh:$forceEnv)
                     }
                     default {
                         Send-LabWebJson $context 404 @{ ok = $false; implemented = $false; message = "未实现的 API：$path" }
@@ -2114,6 +2632,7 @@ function Start-LabWebUI {
             }
         }
     } finally {
+        try { if ($script:LabPeer) { $script:LabPeer.Dispose(); $script:LabPeer=$null } } catch {}
         try { Stop-LabWebMetricsCache } catch {}
         try { [void](Stop-LabLanDrop) } catch {}
         try { $listener.Stop() } catch {}

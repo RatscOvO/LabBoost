@@ -346,7 +346,7 @@ function Show-LabBanner {
     $frameWidth = $script:LabBoxInnerWidth + 2
     Write-LabColorText -Text ("  ┌" + ("─" * $frameWidth) + "┐") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
     Write-LabBoxLine -Text "LabBoost v$Version | $osName ($osBuild) | $adminText | 缓存 $cacheCount 个" -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White"
-    Write-LabBoxLine -Text "机房可靠性 / 系统修复 / 安全优化（首次使用建议先 -DryRun）" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray"
+    Write-LabBoxLine -Text "[W] 图形控制台与同学互传    [2] 只读体检    [0] 退出" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray"
     Write-LabColorText -Text ("  └" + ("─" * $frameWidth) + "┘") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
 }
 
@@ -689,21 +689,90 @@ function Test-LabReparsePoint {
     } catch { return $false }
 }
 
+function Get-LabSubjectAttributes {
+    # 严格解析 X.500 Subject DN（支持引号包裹含逗号值及转义），按字段名归类以便精确校验 CN/O 等身份字段。
+    param([string]$Subject)
+    $map = @{}
+    if ([string]::IsNullOrWhiteSpace($Subject)) { return $map }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $sb = New-Object System.Text.StringBuilder
+    $inQuote = $false
+    $escaped = $false
+    for ($i = 0; $i -lt $Subject.Length; $i++) {
+        $ch = $Subject[$i]
+        if ($escaped) {
+            [void]$sb.Append($ch)
+            $escaped = $false
+            continue
+        }
+        if ($ch -eq '\') {
+            $escaped = $true
+            continue
+        }
+        if ($ch -eq '"') {
+            $inQuote = -not $inQuote
+            continue
+        }
+        if ($ch -eq ',' -and -not $inQuote) {
+            $parts.Add($sb.ToString())
+            $sb.Length = 0
+            continue
+        }
+        [void]$sb.Append($ch)
+    }
+    if ($sb.Length -gt 0) { $parts.Add($sb.ToString()) }
+    foreach ($part in $parts) {
+        $trimmed = $part.Trim()
+        $eqIdx = $trimmed.IndexOf('=')
+        if ($eqIdx -le 0) { continue }
+        $k = $trimmed.Substring(0, $eqIdx).Trim().ToUpperInvariant()
+        $v = $trimmed.Substring($eqIdx + 1).Trim()
+        if (-not $map.ContainsKey($k)) {
+            $map[$k] = [System.Collections.Generic.List[string]]::new()
+        }
+        $map[$k].Add($v)
+    }
+    return $map
+}
+
 function Get-LabSignerCommonName {
     param([string]$Subject)
     if ([string]::IsNullOrWhiteSpace($Subject)) { return "" }
-    $m = [regex]::Match($Subject, '(?:^|,\s*)CN=([^,]+)')
-    if ($m.Success) { return $m.Groups[1].Value.Trim().Trim('"') }
-    return $Subject.Trim()
+    $attrs = Get-LabSubjectAttributes -Subject $Subject
+    if ($attrs.ContainsKey("CN") -and $attrs["CN"].Count -eq 1) {
+        return [string]$attrs["CN"][0]
+    }
+    return ""
 }
 
 function Test-LabExpectedPublisher {
     param([string]$Subject, [string[]]$ExpectedPublisherPatterns)
     if (-not $ExpectedPublisherPatterns -or $ExpectedPublisherPatterns.Count -eq 0) { return $true }
     if ([string]::IsNullOrWhiteSpace($Subject)) { return $false }
+    $attrs = Get-LabSubjectAttributes -Subject $Subject
     $cn = Get-LabSignerCommonName -Subject $Subject
     foreach ($pat in $ExpectedPublisherPatterns) {
-        if ($cn -match $pat -or $Subject -match $pat) { return $true }
+        if ([string]::IsNullOrWhiteSpace($pat)) { continue }
+        if ($pat.StartsWith("DN:", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $clauses = $pat.Substring(3).Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            if ($clauses.Count -eq 0) { continue }
+            $allMatch = $true
+            foreach ($clause in $clauses) {
+                $eqIdx = $clause.IndexOf('=')
+                if ($eqIdx -le 0) { $allMatch = $false; break }
+                $reqKey = $clause.Substring(0, $eqIdx).Trim().ToUpperInvariant()
+                $reqVal = $clause.Substring($eqIdx + 1).Trim()
+                if (-not $attrs.ContainsKey($reqKey) -or $attrs[$reqKey].Count -ne 1) {
+                    $allMatch = $false; break
+                }
+                if ($attrs[$reqKey][0] -ine $reqVal) {
+                    $allMatch = $false; break
+                }
+            }
+            if ($allMatch) { return $true }
+        } else {
+            if ($cn -and ($cn -match $pat)) { return $true }
+        }
     }
     return $false
 }
@@ -1027,7 +1096,7 @@ function Get-LabDownloadSourceRanking {
         })
         $index++
     }
-    if ($items.Count -le 1) { return @($items) }
+    if ($items.Count -le 1) { return $items.ToArray() }
     $proxyUrl = ""
     $useProxy = $false
     if ($Proxy -and $Proxy.Enabled -and $Proxy.Url) { $proxyUrl = [string]$Proxy.Url; $useProxy = $true }
@@ -1060,12 +1129,12 @@ function Get-LabDownloadSourceRanking {
                     }
                 } catch {}
             }
-            if ($code -gt 0 -and $code -notin @(405, 501)) { break }
+            if ($code -notin @(405, 501)) { break }
             if ($method -eq "RANGE") { break }
         }
         $sw.Stop()
-        # 403/404 说明主机可达（下载阶段会快失败切源）；429/5xx 视为当前不可用降权。
-        if (($code -ge 200 -and $code -lt 400) -or $code -in @(403, 404)) { $reachable = $true }
+        # 403/404 不应排在真正可下载的来源前。仍保留为后备候选。
+        if ($code -ge 200 -and $code -lt 400) { $reachable = $true }
         return [PSCustomObject]@{
             Url = $Url; Reachable = $reachable; StatusCode = $code
             LatencyMs = if ($reachable) { [int]$sw.ElapsedMilliseconds } else { 9999 }
@@ -1169,11 +1238,11 @@ function Invoke-LabHttpRangeDownload {
         $fs = New-Object System.IO.FileStream($PartFile, $mode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         $stream = $resp.GetResponseStream()
         try { $stream.ReadTimeout = 15000 } catch {}
-        $buffer = New-Object byte[] 65536
+        $buffer = New-Object byte[] 262144
         $downloaded = [int64]0
-        $windowStart = Get-Date
+        $windowStart = 0.0
         $windowBytes = [int64]0
-        $lastStateAt = Get-Date
+        $lastStateAt = 0.0
         while ($true) {
             if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) {
                 throw "下载超时（超过 $TimeoutSec 秒）"
@@ -1183,17 +1252,18 @@ function Invoke-LabHttpRangeDownload {
             $fs.Write($buffer, 0, $read)
             $downloaded += $read
             $windowBytes += $read
-            $windowSec = ((Get-Date) - $windowStart).TotalSeconds
+            $elapsed = $sw.Elapsed.TotalSeconds
+            $windowSec = $elapsed - $windowStart
             if ($windowSec -ge 15) {
                 $windowRate = $windowBytes / $windowSec
                 if ($windowRate -lt 5120) {
                     throw "低速看门狗：15 秒平均速率 $([int]$windowRate) B/s 低于 5120 B/s，中止切源"
                 }
-                $windowStart = Get-Date
+                $windowStart = $elapsed
                 $windowBytes = [int64]0
             }
-            if (((Get-Date) - $lastStateAt).TotalSeconds -ge 2) {
-                $lastStateAt = Get-Date
+            if (($elapsed - $lastStateAt) -ge 2) {
+                $lastStateAt = $elapsed
                 $rate = if ($sw.Elapsed.TotalSeconds -gt 0) { [int64]($downloaded / $sw.Elapsed.TotalSeconds) } else { [int64]0 }
                 Update-LabDownloadState -Fields @{
                     state = "downloading"; source = $Url; rateBps = $rate
@@ -1426,14 +1496,6 @@ function Invoke-LabDownload {
         Write-LabLog "已启用强制刷新缓存，重新下载 [$DisplayName]" "INFO"
     }
 
-    if ($uniqueUrls.Count -eq 0) {
-        $msg = "没有可用下载地址，且本地缓存不存在或校验失败"
-        $script:LabStats.LastDownloadErrors[$DisplayName] = $msg
-        Write-LabLog "下载失败 [$DisplayName]：$msg" "ERROR"
-        Update-LabDownloadState -Fields @{ state = "failed"; verified = $false; message = $msg }
-        return $false
-    }
-
     $parentDir = Split-Path $OutFile -Parent
     if (-not (Test-Path $parentDir)) {
         New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
@@ -1461,6 +1523,28 @@ function Invoke-LabDownload {
         }
     } catch {
         Write-LabLog "迁移旧 .downloading 残片失败，将按现有 .part 继续：$($_.Exception.Message)" "WARN"
+    }
+
+    # 崩溃或断电可能只差最终改名。仅有精确内容哈希时才允许离线验收完整残片。
+    if (-not $forceRefresh -and $ExpectedSha256 -match '\A[0-9a-f]{64}\z' -and
+        (Test-Path -LiteralPath $tempFile -PathType Leaf) -and -not (Test-Path -LiteralPath "$tempFile.aria2") -and
+        -not (Test-LabReparsePoint $tempFile) -and (Get-Item -LiteralPath $tempFile).Length -ge $MinSizeBytes) {
+        $check = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -ComputeHash -RequireValidSignature:$RequireValidSignature -ExpectedPublisherPatterns $ExpectedPublisherPatterns
+        if ($check.Valid -and $check.Sha256 -eq $ExpectedSha256) {
+            Move-Item -LiteralPath $tempFile -Destination $OutFile -ErrorAction Stop
+            $script:LabStats.CacheHits++
+            $script:LabStats.LastDownloadErrors[$DisplayName] = ""
+            Update-LabDownloadState -Fields @{state="done";source="cache";resume=$true;verified=$true;bytes=$check.SizeBytes;message="已校验并恢复完整下载"}
+            Write-LabLog "已恢复完整下载 [$DisplayName]，跳过联网" "OK"
+            return $true
+        }
+    }
+    if ($uniqueUrls.Count -eq 0) {
+        $msg = "没有可用下载地址，且本地缓存不存在或校验失败"
+        $script:LabStats.LastDownloadErrors[$DisplayName] = $msg
+        Write-LabLog "下载失败 [$DisplayName]：$msg" "ERROR"
+        Update-LabDownloadState -Fields @{ state = "failed"; verified = $false; message = $msg }
+        return $false
     }
 
     $proxy = Get-LabEffectiveDownloadProxy

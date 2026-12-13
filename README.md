@@ -4,9 +4,7 @@
 
 <h1 align="center">LabBoost · Nene OS</h1>
 <p align="center"><strong>把 Windows 机房电脑和 Linux 虚拟机放进同一个工作台。</strong><br>宁宁陪你切换终端、传作业、看负载，也会在下课前提醒你把文件带走。</p>
-<p align="center"><a href="https://github.com/RatscOvO/LabBoost/tree/preview/nene-os-6"><strong>浏览 6.0 Preview 2</strong></a>　·　<a href="https://github.com/RatscOvO/LabBoost/archive/refs/heads/preview/nene-os-6.zip">下载预览版源码 ZIP</a>　·　<a href="https://github.com/RatscOvO/LabBoost/tree/preview/nene-os-6/linux">Linux 工具箱</a></p>
-
-**当前分支说明**　这里是 v5.2.1 基础版。上方的预览分支包含宁宁、Linux Studio 和虚拟机联动，下载时请使用上方链接。
+<p align="center"><a href="https://github.com/RatscOvO/LabBoost/tree/main"><strong>浏览 6.0 Preview 2</strong></a>　·　<a href="https://github.com/RatscOvO/LabBoost/archive/refs/heads/main.zip">下载 main 源码 ZIP</a>　·　<a href="https://github.com/RatscOvO/LabBoost/tree/main/linux">Linux 工具箱</a></p>
 
 ## 和宁宁一起上实训课
 
@@ -30,7 +28,7 @@
 
 ## 从 GitHub 源码启动
 
-下载上方 **6.0 预览版源码** 并完整解压。源码不含便携版的 Node.js 运行环境和预装依赖。
+当前主分支为 **Nene OS 6.0 Preview 2**。下载上方源码 ZIP 并完整解压。源码不含便携版的 Node.js 运行环境和预装依赖。
 
 - **Windows 联动工作台**　安装 Node.js 24 和 npm，双击根目录的 `Start-Nene.cmd`。首次启动需联网获取锁定版本的依赖，运行期间保留启动窗口。
 - **Linux 独立工具箱**　把 `linux/lab.sh` 复制到虚拟机，运行 `bash lab.sh`。只读体检无需管理员权限。
@@ -50,11 +48,62 @@
 > 这是以《世界计划》草薙宁宁为灵感的非官方同人主题，与原作及其权利方无隶属或官方合作关系。角色相关权利归原权利人所有。封面与图标基于用户提供的参考图创作，使用项目代码时请单独考虑角色素材的使用权限。
 
 
+## 开发与验证
+
+在仓库根目录运行以下命令。Node.js 测试在本机回环地址启动临时 SSH 测试服务。Linux 测试需要 Bash 及常用 GNU 工具。
+
+```bash
+cd studio
+npm ci --ignore-scripts --omit=optional
+npm test
+npm start
+```
+
+Linux 工具箱的测试在项目根目录运行 `python3 tests/linux_lab.py`、`python3 tests/linux_studio.py` 和 `python3 tests/command_studio.py`。参考 [Linux 实训说明](linux/guide.txt) 和 [便携版操作指引](studio/使用说明.txt)。
+
+下方保留 Windows 5.4 基础模块和 Linux Studio 1.2 的版本记录。6.0 是联动预览版的整体版本号。
+
 ---
 
-# LabBoost v5.2.1 — 机房极速工作站（本地 Web 控制台）
+# LabBoost v5.4.0 — 机房极速工作站（本地 Web 控制台）
 
 LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。
+
+## Linux Studio 1.2（红帽实训版）
+
+C 打开命令工坊，支持管道、条件、保存方案和导出 Bash 脚本。A 创建目录及安装常用包，R 选本地 DVD 或已配置源，N 管理 NetworkManager 连接，M 预览与执行常用命令，D 离线诊断，T 终端与 GNOME 桌面。修改操作需要确认。详见 linux/guide.txt。修改脚本后运行 python tools/sync_linux.py 同步内嵌版本。
+
+打开「课程与 Linux」下载 lab.sh，在 Linux 虚拟机中运行 `bash lab.sh`。需要 Bash 4+ 和常见 GNU 工具。系统与网络检查只读，练习、报告和归档在当前用户家目录新建。报告包含账号和网络信息，打包包含隐藏文件，分享前先检查。虚拟光盘与操作说明随实训压缩包提供。
+
+## v5.4.0 同学互传与清理中心
+
+两台电脑都解压本版并运行 **启动-LabBoost.bat**。在首页点 **同学互传**，选择连接机房网络的网卡，双方都点 **开启互传**。仅在可信且获准使用的网络上启用。新版互传需要 Windows PowerShell 5.1、.NET Framework 4.8 和本机允许加载内嵌 C#。其他页面不依赖互传模块编译。
+
+1. 点击附近设备，或粘贴同学给的完整连接码。连接码由局域网 IPv4 和当前会话证书 SHA256 的前 20 个十六进制字符组成，重新开启后会更新。
+2. 选择或拖入文件，核对对方屏幕上的完整连接码再发送。附近列表靠广播发现，不能证明对方身份。对方核对来源、文件清单与大小后，在 90 秒内接收或拒绝。双方可以同时向对方发文件，每台电脑可同时处理一批发送和一批接收。
+3. 接收文件保存在桌面的 **LabBoost_收件箱**。按文件流式传输并比对 SHA256，同名自动编号，不会自动执行。快捷方式等特殊文件会追加 .download。取消时保留已完成的文件并清理当前临时文件。请手动停止互传或关闭控制台进程，关浏览器标签不会停止后台服务。
+
+支持任意格式的普通文件，每批 1 至 64 个，名称需符合 Windows 规则且最多 180 字符。大文件受浏览器、系统、路径长度与存储空间限制，不支持文件夹直传和中途续传。原有“手机扫码”采用独立 HTTP 共享目录，单文件上传上限 500 MB，不会公开同学互传的收件箱。
+
+同学互传用 UDP 39714 每约 3 秒广播 IP 和证书指纹，约 12 秒淘汰离线设备。TLS 1.2 文件连接用所选 IPv4 的 TCP 39714。支持私网、运营商共享地址和链路本地地址，按实际 /8 至 /30 掩码判断。广播受限可以手动填码。防火墙、不同子网或客户端隔离仍可能阻止直连，程序不会修改网络策略。
+
+**清理中心** 支持一键深度清理。检查机器及个人卸载登记、Run 启动项和已知目录，确认一次候选清单后自动备份、按已登记的 MSI 或受验证的静默卸载方式处理并复查。只在成功卸载后移除指向原安装目录已不存在文件的特定启动项。360 安全卫士、杀毒等保护软件由“系统卸载”打开 Windows 卸载界面处理。仅移除已成功卸载产品的指定空安装目录，保留有内容的目录。允许单选、批量勾选和排除。卸载前备份并复核产品、发布者、版本与卸载方式，已变化的项目不执行。仅名称可疑或个人安装的程序只供检查。应用中心可选中当前队列的安装失败项，确认后重试。内置下载器会优先选择正常响应的来源，校验并恢复已完整写入的 .part 文件。
+
+## v5.3.0 应用中心与桌面方案
+
+双击根目录的 **启动-LabBoost.bat**。仅在获准管理的 Windows 电脑使用。首页的“一键优化”与旧版“一键武装”相互独立。系统监控、网络和场景预设收在高级工具内。
+
+- **应用中心** 提供 28 款应用，支持搜索、跨分类选择、安装全部。确认后按顺序执行，任务胶囊能展开日志、取消待运行项。除 PCL2 外使用微软应用安装程序提供的 WinGet，限定 winget 源与精确 ID，使用静默与不升级选项。确认前请阅读所选应用的许可条款。网络、系统策略、安装包或 UAC 都可能影响结果，首次登录和游戏内容不包含在内。
+- **下载并启动 PCL2** 独立于 WinGet。运行时获取 [龙腾猫跃的 PCL 正式版 2.99.1.1](https://github.com/Meloong-Git/PCL/tree/827f9a387edb6b54df53ed1edc0c1e07504c7b93)，不随项目分发。安装位置为 %LOCALAPPDATA%\LabBoost\Apps\PCL2\2.99.1.1。先核对本机 EXE，再复用校验通过的缓存或下载 ZIP。只提取指定文件并复核 SHA256。程序更新导致校验不符时保留文件，需自行核对。批量安装不会主动调用启动器。
+- **一键优化** 在晴空玻璃、夜间柔光、轻快模式中选择，调整当前用户的 14 个 Windows 设置。原值保存在 HKCU\Software\LabBoost\Desktop 的 OriginalV1 中，切换方案不会覆盖首次备份。“还原桌面”恢复这些值，部分变更需重新登录。应用自绘界面和校方策略可能不跟随系统主题。
+- **同时静默卸载** 需主动勾选。备份成功后只尝试处理符合产品名、发布者和 HIGH 规则的机器级捆绑软件。只用已登记 MSI 产品码或签名与厂商匹配的静默卸载程序，复查卸载项。不会按关键词删除文件夹。还原桌面不能恢复已卸载程序。
+
+## v5.2.2 稳定性、兼容性与防误删加固
+
+- **Web 控制台 P0 根治（Windows PowerShell 5.1 实机复现）**：修复 PS 5.1 `Get-Content` 附带 ETS 属性（`PSDrive`/`PSProvider`）导致 `/api/status` 在 `ConvertTo-Json -Depth 8` 中序列化爆炸卡死；将 `/api/env` 改为并发探测、`/api/processes` 去除同步 CIM 阻塞、修复 `Stop-LabLanDrop` 误清监控缓存；前端先绑定全部本地交互再异步拉取数据，兼容无 `NodeList.forEach` / 无 `fetch`（自动回退 XHR）的旧机房浏览器，增加静态脚本启动兜底提示，并优化首屏渲染。
+- **P0 防误删个人文件**：幽灵模式取消整目录 `rd /s /q`，改为基于可验证包文件清单逐项删除 + 仅移除空目录（不带 `/s`）；默认拒绝 Git 工作区、受保护目录、单文件混合目录与含符号链接目录，明确保留 `app\LabProfile.zip`、无关 `README.md` 及用户作业文件；Web 一键武装确认弹窗按当前配置透明展示实际可能执行的改动。
+- **P1 反馈与校验一致**：`Leave-Clean` 校验外部命令退出码与执行后复查并逐项展示明细；作业打包与 U 盘同步分离反馈，失败时保留并提醒桌面路径；配置胶囊改为白名单安全字段导出；收紧 `.NET 8` / 微软安装包 X.500 证书 DN 身份精确校验（拒绝 `Microsoft Corporation Demo` 等伪造后缀）；工具链版本探测超时/异常不再误显示“已就绪”；对齐 `proxies`、`circuit`、`rateBps` 与“探测中/未知”状态展示。
+- **测试边界完善**：`tests/static_validation.py` 新增 `--portable` 便携包模式（仓库模式保留 CI 检查），`tests/Test-LabBoostStatic.ps1` 修复字面量标记检查并增补反例验证，新增 `tests/Test-LabBoostUnit.ps1` 覆盖全量安全与契约隔离单元测试。
 
 ## v5.2.1 热修（真机 P0）
 
@@ -173,22 +222,23 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 
 ```text
 LabBoost\
-├── LabBoost.ps1
-├── Build-Portable.ps1
-├── config.json
+├── 启动-LabBoost.bat
 ├── README.md
-├── CHANGELOG.md
-├── 一键启动-机房武装神器.bat
-├── 全自动一键运行.bat
-├── 幽灵模式-装完自动销毁.bat
-├── 一键导出最简便携包.bat
-├── modules\  Core/Reliability/MirrorDetect/NetworkOpt/SoftwareInstaller/
-│             Diagnostics/SystemOpt/ComfortOpt/LabToolkit/BloatwarePurge/
-│             DevProfiles/SystemRepair/SafeOptimize
-├── tests\    Test-LabBoostStatic.ps1、static_validation.py
-├── cache\    自动生成
-├── logs\     自动生成：日志、备份、报告
-└── dist\     Build-Portable 生成单文件版
+├── LICENSE
+├── app\
+│   ├── LabBoost.ps1
+│   ├── config.json
+│   ├── web\index.html
+│   ├── modules\  Core/Reliability/MirrorDetect/NetworkOpt/SoftwareInstaller/
+│   │             Diagnostics/SystemOpt/ComfortOpt/LabToolkit/BloatwarePurge/
+│   │             DevProfiles/SystemRepair/SafeOptimize/WebUI
+│   ├── cache\    自动生成（离线安装包缓存）
+│   └── logs\     自动生成（日志、备份、报告）
+├── shortcuts\    全自动一键运行 / 幽灵模式 / 一键导出最简便携包
+├── tools\        Build-Portable.ps1（单文件便携版构建器）
+├── docs\         CHANGELOG.md（及历史文档归档）
+├── tests\        Test-LabBoostStatic.ps1、static_validation.py
+└── dist\         tools\Build-Portable.ps1 生成单文件版
 ```
 
 ## 局域网秒传
@@ -202,7 +252,7 @@ MIT License（见 `LICENSE`）。GitHub Actions（`.github/workflows/ci.yml`，w
 单文件版：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build-Portable.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\Build-Portable.ps1
 powershell -ExecutionPolicy Bypass -File .\dist\LabBoost-AllInOne.ps1 -DryRun
 ```
 

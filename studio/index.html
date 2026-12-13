@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nene OS · LabBoost</title>
+<link rel="icon" href="/nene.png"><link rel="stylesheet" href="/term.css"><link rel="stylesheet" href="/style.css">
+<header><img src="/nene.png" alt="宁宁"><div><b>LabBoost <em>✦</em></b><small>LINUX STUDIO　/　NENE OS</small></div><button id="island">连接本机中…</button><time></time><button id="recent">最近连接</button><button id="settings">工作台设置</button><button id="add" class="primary">＋ 连接虚拟机</button></header>
+<main>
+<section id="welcome"><div><small>01　/　WORKSPACE</small><h1>今天，和宁宁一起实训。</h1><p>从一台虚拟机开始。在 Linux 终端运行 <code>ip -br a</code> 找到地址，确认 SSH 服务已经开启。</p><button id="first" class="primary">添加第一台 Linux</button></div><img src="/nene.png" alt="宁宁"></section>
+<div id="fleet"></div>
+<dialog id="history"><h2>最近连接</h2><p>仅在当前页面保留地址、用户名和主机指纹，重连需重新登录。</p><div id="saved"></div><div class="row"><button id="forget">忘记已断开设备</button><button class="primary" id="closeRecent">返回</button></div></dialog>
+<dialog id="activity"><div class="row"><h2>本次活动</h2><button id="clearTasks">清空</button><button class="primary" id="closeLog">返回</button></div><p>仅在本页保留最近 40 条。批量命令输出可展开查看，关闭页面会清空。</p><div id="events"></div></dialog>
+<div class="layout"><nav>
+<button data-tab="shell">⌘　交互终端</button><button data-tab="files">⇄　文件互传</button><button data-tab="services">◉　服务与日志</button><button data-tab="network">⑂　网络配置</button><button data-tab="batch">▤　批量任务</button><button data-tab="ai">✦　宁宁助手</button>
+<div class="note">仅连接自己的实验机<br>当前会话不保存密码<br>关闭页面会断开 SSH</div></nav>
+<article>
+<div class="row"><strong id="target">还没有选中虚拟机</strong><button id="bye">断开连接</button></div>
+<section id="shell"><div class="row"><p>交互式 Bash · 每台机器独立保留终端</p><button id="kit">发送 Linux 工具箱</button><button id="start">开启终端</button><button id="paste">粘贴</button></div><div id="sent" hidden></div><div id="terms"></div></section>
+<section id="files" hidden><div class="row"><button id="up">↑ 上级</button><input id="path" value="." aria-label="远端目录"><button id="load">打开</button></div>
+<label id="drop">拖入文件或点这里上传到当前目录<input type="file" id="upload" multiple hidden></label>
+<small>重名不覆盖。上传中断可能留下部分文件。普通下载限 128 MiB，超出时需使用支持直接存盘的浏览器。</small><small id="rate"></small><progress id="progress" max="100" value="0"></progress><div id="listing"></div></section>
+<section id="services" hidden><h2>服务与日志</h2><div class="row"><input id="service" placeholder="如 httpd、sshd、nginx" value="sshd"><button id="svc">查看状态</button><button id="logs">最近日志</button><button id="follow">持续刷新</button></div>
+<div class="row" id="actions"><button data-act="start">启动</button><button data-act="stop">停止</button><button data-act="restart">重启</button><button data-act="enable">开机启动</button><button data-act="disable">取消自启</button></div>
+<p>管理操作使用当前账户或已获授权的 sudo -n，需要密码请在终端执行。远程入口和网络服务仅供查看。</p><pre id="slog"></pre></section>
+<section id="network" hidden><div class="row"><h2>IPv4 连接</h2><button id="interfaces">查看网卡与路由</button></div><pre id="nlog"></pre>
+<div class="fields"><label>网卡<input id="dev" placeholder="ens33"></label><label>方式<select id="mode"><option value="manual">静态 IPv4</option><option value="auto">DHCP</option></select></label>
+<label>地址 / 前缀<input id="ip" placeholder="192.168.10.2/24"></label><label>网关（可选）<input id="gw"></label><label>DNS（可选）<input id="dns"></label></div>
+<p>适用于 NetworkManager 以太网。保留原连接，另建不开机自动连接的配置。切换 IP 会断开 SSH，请在虚拟机本地启用。</p><button id="plan" class="primary">预览并创建备用连接</button><pre id="planOut"></pre></section>
+<section id="batch" hidden><h2>批量任务</h2><p>仅对勾选的已连接机器执行。每台独立运行一次，超时不会自动重试。点顶部状态条回看结果。</p><div class="row" id="recipes"><button data-recipe="overview">系统信息</button><button data-recipe="storage">磁盘</button><button data-recipe="links">网络</button><button data-recipe="failed">异常服务</button></div><div id="checks"></div><textarea id="cmd" rows="4">hostname
+uptime
+df -h /</textarea><button id="run" class="primary">核对目标和命令</button><pre id="results"></pre></section>
+<section id="ai" hidden><h2>宁宁 · 本地诊断</h2><p>离线规则先检查已连接机器的状态。可选用本机 Ollama，模型名称需与已安装的模型一致。只发送问题和下方摘要，不发送终端内容或密码，回答不会自动执行。</p><pre id="brief"></pre><button id="inspect">生成诊断摘要</button><input id="model" placeholder="本机模型名，例如 qwen3:8b"><textarea id="question" rows="3" placeholder="例如：为什么只有内网地址，没法访问外网？"></textarea><button id="ask" class="primary">询问本地模型</button><pre id="answer"></pre></section>
+</article></div></main>
+<div id="pet"><div id="bubble">点我打开快捷菜单</div><button id="petBtn" aria-label="宁宁快捷菜单"><img draggable="false" src="/nene.png" alt="宁宁"></button><div hidden id="quick"><button data-go="shell">终端</button><button data-go="files">传文件</button><button data-go="ai">诊断</button><button id="hide">隐藏</button></div></div>
+<div id="toast" hidden role="status"></div>
+<dialog id="prefs"><h2>定制工作台</h2><div id="toggles"></div><button class="primary" id="done">完成</button></dialog>
+<dialog id="login"><h2>连接 Linux</h2><form id="join" autocomplete="off"><div class="fields"><label>备注（可选）<input id="alias" placeholder="例如 DNS 服务器" maxlength="24"></label><label>地址<input required id="host" placeholder="192.168.10.2"></label><label>SSH 端口<input required type="number" id="port" min="1" max="65535" value="22"></label></div><label>用户名<input id="user" required placeholder="student"></label><label>密码 / 密钥口令<input type="password" id="password" autocomplete="new-password"></label><label>或者选择 SSH 私钥（可选）<input type="file" id="key"></label><p>仅支持手动填写的私网 IPv4。连接前请在虚拟机本地核对对应主机公钥的 SHA256 指纹。</p><div class="row"><button type="button" id="cancel">取消</button><button id="enter" class="primary">读取指纹并核对</button></div><p id="reason"></p></form></dialog>
+<script src="/term.js"></script><script src="/fit.js"></script><script src="/ui.js"></script></html>

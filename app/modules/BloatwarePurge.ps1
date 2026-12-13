@@ -1694,3 +1694,248 @@ function Invoke-BloatwarePurge {
     }
     return [PSCustomObject]@{ Status = $status; Reason = $reason; VerifiedCount = $totalVerified; ResidualCount = $residuals.Count }
 }
+
+# 快速方案仅处理指定产品的机器级静默卸载项，不按宽泛厂商或目录名删除。
+function Test-LabQuickTarget {
+    param($Item,$Rules)
+    if ($Item.SystemComponent -or $Item.NoRemove -or -not $Item.Publisher) { return $false }
+    $risk = Get-SoftwareRiskAssessment -Name $Item.DisplayName -Publisher $Item.Publisher -Rules $Rules -InstallLocation $Item.InstallLocation
+    if ($risk.Level -ne "HIGH") { return $false }
+    $products = @(
+        @{ name="2345好压|HaoZip|2345看图王|2345加速浏览器"; vendor="2345|二三四五" }
+        @{ name="快压|KuaiZip"; vendor="KuaiZip|快压|上海广乐" }
+        @{ name="小鸟壁纸|BirdWallpaper"; vendor="小鸟壁纸|BirdWallpaper|鲁大师|大师科技" }
+        @{ name="360压缩|360Zip|360壁纸|360画报|360桌面|360Desktop|360软件管家|360安全浏览器|360极速浏览器|360极速浏览器X"; vendor="360|奇虎|Qihoo" }
+    )
+    foreach ($product in $products) {
+        if ($Item.DisplayName -match ("^(?:" + $product.name + ")(?:\s+[vV]?\d+(?:\.\d+)*)?$") -and $Item.Publisher -match $product.vendor) { return $true }
+    }
+    return $false
+}
+
+function Get-LabQuietRemoval {
+    param($Item)
+    $guid = [string]$Item.PSChildName
+    if ($Item.WindowsInstaller -eq 1 -and $guid -match '^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}$') {
+        return @{ file=(Join-Path $env:SystemRoot "System32\msiexec.exe"); params=@("/x",$guid,"/qn","/norestart") }
+    }
+    $line = ([string]$Item.QuietUninstallString).Trim()
+    if ($line -notmatch '^"([^"]+\\(?:unins\d*|uninstall|uninst)\.exe)"\s+((?:/(?:s|silent|verysilent|norestart|suppressmsgboxes)\s*)+)$') { return }
+    $exe = $Matches[1]
+    $flags = $Matches[2].Trim() -split '\s+'
+    if (-not ($flags -match '^/(s|silent|verysilent)$')) { return }
+    if (-not $Item.InstallLocation -or $exe -notmatch '^[A-Za-z]:\\' -or $exe -match '\\\.\.?\\') { return }
+    if (-not (Test-LabPathUnderRoot -Path $exe -Root $Item.InstallLocation)) { return }
+    $roots = @($env:ProgramFiles,[Environment]::GetEnvironmentVariable("ProgramFiles(x86)"))
+    if (-not @($roots | Where-Object { $_ -and (Test-LabPathUnderRoot -Path $exe -Root $_) }).Count) { return }
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction Stop
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.GetNameInfo("SimpleName",$false) -ne $Item.Publisher) { return }
+    return @{ file=$exe; params=$flags }
+}
+
+# 预览和执行用同一身份。名称、发布者、卸载参数等变化后，旧选择不再生效。
+function Get-LabRemovalKey {
+    param($Item)
+    $identity = @($Item.PSPath,$Item.DisplayName,$Item.DisplayVersion,$Item.Publisher,
+        $Item.InstallLocation,$Item.WindowsInstaller,$Item.QuietUninstallString) -join [char]0
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace("-","").Substring(0,32) }
+    finally { $sha.Dispose() }
+}
+
+function ConvertTo-LabProductName {
+    param([string]$Text)
+    # 全角数字、零宽字符和品牌间空格只用于发现，绝不能扩大静默卸载范围。
+    try { $Text = $Text.Normalize([Text.NormalizationForm]::FormKC) } catch {}
+    return ($Text -replace '[\p{Cf}\s]','')
+}
+
+function Get-LabBundleSignal {
+    param([string]$Text)
+    $value=ConvertTo-LabProductName $Text
+    if ($value -match '360(安全卫士|杀毒|企业安全|终端安全|TotalSecurity)') { return "防护软件，需通过系统卸载入口处理" }
+    if ($value -match '360(画报|壁纸|压缩|桌面|软件管家|驱动大师|安全浏览器|极速浏览器|Zip|Huabao|Wallpaper|Desktop|Chrome|se6)') { return "360 系列" }
+    if ($value -match '2345(看图王|加速浏览器|好压|Explorer|Pic|MiniPage)|HaoZip|KuaiZip|快压|小鸟壁纸|BirdWallpaper|飞火壁纸|元气壁纸|今日热点|MiniNews') { return "已知产品特征" }
+    return ""
+}
+
+function Get-LabRunClues {
+    foreach ($scope in @("HKLM","HKCU")) {
+        $path=$scope + ":\Software\Microsoft\Windows\CurrentVersion\Run"
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $key=Get-Item -LiteralPath $path -ErrorAction Stop
+        try {
+            foreach ($name in $key.GetValueNames()) {
+                if (-not $name) { continue }
+                $value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                if ($value -isnot [string]) { continue }
+                $signal=Get-LabBundleSignal "$name $value"
+                if (-not $signal) { continue }
+                @{ path=$path; name=$name; value=$value; signal=$signal; scope=$scope }
+            }
+        } finally { $key.Dispose() }
+    }
+}
+
+function Get-LabBundleClues {
+    foreach ($run in Get-LabRunClues) {
+        @{ name=$run.name; publisher=("启动项 · "+$run.scope); eligible=$false
+           reason=($run.signal+"，仅作为复查线索") }
+    }
+    $roots=@($env:ProgramFiles,[Environment]::GetEnvironmentVariable("ProgramFiles(x86)"),$env:LOCALAPPDATA,$env:APPDATA,$env:ProgramData)
+    foreach ($root in @($roots | Where-Object { $_ } | Select-Object -Unique)) {
+        foreach ($folder in @("360\360zip","360\360se6","360\360Chrome","360\360Wallpaper","360\360Huabao","360\360Desktop","2345Soft\HaoZip","2345Soft\2345Pic","2345Soft\2345Explorer","KuaiZip","BirdWallpaper","HaoZip","MiniNews")) {
+            $path=Join-Path $root $folder
+            if (Test-Path -LiteralPath $path -PathType Container) {
+                @{ name=$folder; publisher=("目录 · "+(Split-Path -Leaf $root)); eligible=$false
+                   reason="目录仍存在，可能包含个人数据，保留" }
+            }
+        }
+    }
+}
+
+function Test-LabOrphanCandidate {
+    param($Run,$Item)
+    if (-not $Item.InstallLocation -or $Run.signal -like "防护*") { return $false }
+    if ($Run.value -notmatch '^"([A-Za-z]:\\[^"]+\.exe)"(?:\s|$)') { return $false }
+    $exe=$Matches[1]
+    if ($exe -match '\\\.\.?\\' -or $exe.Substring(2).Contains(":")) { return $false }
+    $leaf=[IO.Path]::GetFileName($exe)
+    if ($leaf -notmatch '^(360Zip|360Wallpaper|360Huabao|360Desktop|HaoZip|KuaiZip|BirdWallpaper)\.exe$') { return $false }
+    if (-not (Test-LabPathUnderRoot $exe $Item.InstallLocation)) { return $false }
+    foreach ($root in @($env:ProgramFiles,[Environment]::GetEnvironmentVariable("ProgramFiles(x86)"))) {
+        if ($root -and (Test-LabPathUnderRoot $Item.InstallLocation $root) -and
+            ([IO.Path]::GetFullPath($Item.InstallLocation).TrimEnd('\') -ne [IO.Path]::GetFullPath($root).TrimEnd('\'))) { return $true }
+    }
+    return $false
+}
+
+function Remove-LabEmptyBundleFolder {
+    param($Item)
+    if (-not $Item.InstallLocation) { return }
+    $folder=([string]$Item.InstallLocation).TrimEnd('\')
+    if ($folder -notmatch '^[A-Za-z]:\\' -or $folder -match '\\\.\.?\\') { return }
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return }
+    foreach ($root in @($env:ProgramFiles,[Environment]::GetEnvironmentVariable("ProgramFiles(x86)"))) {
+        if (-not $root -or -not (Test-LabPathUnderRoot $folder $root)) { continue }
+        $relative=$folder.Substring($root.TrimEnd('\').Length).TrimStart('\')
+        if ($relative -notmatch '^(360\\(360Zip|360Wallpaper|360Huabao|360Desktop)|2345Soft\\(HaoZip|2345Pic)|KuaiZip|HaoZip|BirdWallpaper)$') { return }
+        if ((Test-LabReparsePoint $folder) -or (Test-LabReparsePoint (Split-Path -Parent $folder))) { return }
+        if (@(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop | Select-Object -First 1).Count) { return }
+        [IO.Directory]::Delete($folder,$false)
+        Write-LabLog "已移除空安装目录 $relative" "OK"
+        return
+    }
+}
+
+function Remove-LabVerifiedOrphans {
+    param($Before,$Item)
+    foreach ($run in $Before) {
+        if (-not (Test-LabOrphanCandidate $run $Item)) { continue }
+        $file=($run.value -split '"')[1]
+        if (Test-Path -LiteralPath $file -ErrorAction Stop) { continue }
+        if (-not (Test-Path -LiteralPath $run.path)) { continue }
+        $key=Get-Item -LiteralPath $run.path -ErrorAction Stop
+        try {
+            $now=$key.GetValue($run.name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($now -cne $run.value) { continue }
+        } finally { $key.Dispose() }
+        if ($run.name -match '[*?\[\]]') { continue }
+        Remove-ItemProperty -LiteralPath $run.path -Name $run.name -ErrorAction Stop
+        $key=Get-Item -LiteralPath $run.path -ErrorAction Stop
+        try {
+            if ($key.GetValueNames() -contains $run.name) { throw "失效启动项仍存在" }
+        } finally { $key.Dispose() }
+        Write-LabLog "已清除该产品失效的启动项 $($run.name)" "OK"
+    }
+}
+
+function Get-LabRemovalPreview {
+    param($Config)
+    foreach ($scope in @("HKLM","HKCU")) {
+        foreach ($prefix in @("SOFTWARE","SOFTWARE\WOW6432Node")) {
+            $root = $scope + ":\" + $prefix + "\Microsoft\Windows\CurrentVersion\Uninstall"
+            if (-not (Test-Path -LiteralPath $root)) { continue }
+            foreach ($item in Get-ItemProperty -Path "$root\*" -ErrorAction Stop) {
+                if ($item.SystemComponent -or -not $item.DisplayName) { continue }
+                $risk = Get-SoftwareRiskAssessment -Name $item.DisplayName -Publisher $item.Publisher -Rules $Config.bloatwareRules -InstallLocation $item.InstallLocation
+                if ($risk.Level -eq "PROTECTED") { continue }
+                $signal = Get-LabBundleSignal "$($item.DisplayName) $($item.InstallLocation)"
+                if ($risk.Level -notin @("HIGH","MEDIUM") -and -not $signal) { continue }
+                $eligible = $scope -eq "HKLM" -and (Test-LabQuickTarget $item $Config.bloatwareRules)
+                $reason = if ($signal -like "防护*") { $signal }
+                    elseif ($eligible) { "产品与厂商匹配，执行时复核静默卸载方式" }
+                    elseif ($scope -eq "HKCU") { "个人安装，仅供检查" }
+                    elseif ($risk.Level -eq "MEDIUM") { "仅关键词匹配，不自动处理" }
+                    else { "不符合精确产品与厂商规则，仅供检查" }
+                @{ id=(Get-LabRemovalKey $item); name=[string]$item.DisplayName
+                   publisher=[string]$item.Publisher; eligible=$eligible; reason=$reason }
+            }
+        }
+    }
+}
+
+function New-LabRemovalTask {
+    param($Body)
+    $ids = @($Body.ids)
+    if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $ids.Count -lt 1 -or $ids.Count -gt 64) { throw "请确认选择 1 到 64 个项目" }
+    foreach ($id in $ids) {
+        if ($id -isnot [string] -or $id -cnotmatch '\A[A-F0-9]{32}\z') { throw "无效的清理编号" }
+    }
+    $keys = @($ids | Select-Object -Unique)
+    return @{ label="清理选中的 $($keys.Count) 项"; args=@("-DesktopPlan","clean","-RemovalKeys",($keys -join "_"),"-Yes") }
+}
+
+function Invoke-LabQuickRemoval {
+    param($Config,[string]$RootDir,[string]$RemovalKeys="")
+    $ErrorActionPreference = "Stop"
+    if ($script:LabDryRun -or $script:LabSafeMode -or -not (Test-IsAdministrator)) { throw "自动卸载需要管理员权限且不在只读或安全模式" }
+    $backup = New-LabPreRunBackup -Config $Config -RootDir $RootDir -CreateRestorePoint:([bool]$Config.settings.createRestorePoint)
+    if ($backup.Status -ne "Success") { throw "备份未成功，已跳过全部卸载" }
+    $beforeRuns = @(Get-LabRunClues)
+    $failed = 0
+    $removed = 0
+    $pending = @{}
+    if ($RemovalKeys) { foreach ($id in $RemovalKeys.Split("_")) { $pending[$id]=$true } }
+    foreach ($prefix in @("SOFTWARE","SOFTWARE\WOW6432Node")) {
+        $root = "HKLM:\$prefix\Microsoft\Windows\CurrentVersion\Uninstall"
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($item in Get-ItemProperty -Path "$root\*") {
+            if (-not (Test-LabQuickTarget $item $Config.bloatwareRules)) { continue }
+            if ($RemovalKeys) {
+                $key=Get-LabRemovalKey $item
+                if (-not $pending.ContainsKey($key)) { continue }
+                $pending.Remove($key)
+            }
+            try {
+                $spec = Get-LabQuietRemoval $item
+                if (-not $spec) { throw "缺少可验证的静默卸载方式，保留原程序" }
+                $proc = Start-Process -FilePath $spec.file -ArgumentList $spec.params -PassThru
+                if (-not $proc.WaitForExit(120000)) { throw "静默卸载超时，请稍后复查" }
+                if ($proc.ExitCode -notin @(0,3010) -or (Test-Path -LiteralPath $item.PSPath)) {
+                    throw "卸载项仍在或卸载异常，退出码 $($proc.ExitCode)"
+                }
+                Write-LabLog "已卸载并复查 $($item.DisplayName)" "OK"
+                $removed++
+                if ($proc.ExitCode -eq 0) {
+                    Remove-LabVerifiedOrphans $beforeRuns $item
+                    Remove-LabEmptyBundleFolder $item
+                }
+                else { Write-LabLog "厂商提示需要重启后完成卸载" "WARN" }
+            } catch {
+                Write-LabLog "$($item.DisplayName) 未完成。$($_.Exception.Message)" "WARN"
+                $failed++
+            }
+        }
+    }
+    if ($pending.Count -gt 0) {
+        Write-LabLog "有 $($pending.Count) 个项目已变化或消失，未执行，请重新检查" "WARN"
+        $failed += $pending.Count
+    }
+    $left = @(Get-LabRemovalPreview $Config)
+    $clues = @(Get-LabBundleClues)
+    Write-LabLog "清理后复查，另有登记项 $($left.Count) 个、启动项与目录线索 $($clues.Count) 个，线索不代表仍安装" "INFO"
+    foreach ($row in @($left)+@($clues)) { Write-LabLog "保留 $($row.name) · $($row.reason)" "INFO" }
+    Write-LabLog "自动清理完成，卸载 $removed 项，未完成 $failed 项" "INFO"
+    if ($failed) { throw "部分项目未卸载，详见日志" }
+}
