@@ -26,13 +26,13 @@
 | 把工具箱带进虚拟机 | 连接后选「发送 Linux 工具箱」，按提示在虚拟机运行脚本 |
 | 没网也要练习 | 单独运行 Linux Studio，按 C 组合命令、W 看实时状态、T 预览主题 |
 
-## 从 GitHub 源码启动
+## 双击 `启动-LabBoost.bat`，选择工作台
 
-当前主分支为 **Nene OS 6.0 Preview 2**。下载上方源码 ZIP 并完整解压。源码不含便携版的 Node.js 运行环境和预装依赖。
+当前主分支为 **Nene OS 6.0 Preview 2**。下载上方源码 ZIP，解压到新文件夹。在 Windows 上只需打开根目录的 **启动-LabBoost.bat**。
 
-- **Windows 联动工作台**　安装 Node.js 24 和 npm，双击根目录的 `Start-Nene.cmd`。首次启动需联网获取锁定版本的依赖，运行期间保留启动窗口。
+- **按 1 · Nene OS**　连接 Linux 虚拟机。源码版需安装 Node.js 24 和 npm。也可用 `启动-LabBoost.bat --studio` 直达。首次启动需联网获取锁定版本的依赖，运行期间保留启动窗口。
+- **按 2 · Windows 工具箱**　无需 Node.js。应用中心、同学互传和清理中心都从这里进入。
 - **Linux 独立工具箱**　把 `linux/lab.sh` 复制到虚拟机，运行 `bash lab.sh`。只读体检无需管理员权限。
-- **Windows 基础工具箱**　双击 `启动-LabBoost.bat`。应用中心、同学互传和清理中心都从这里进入。
 
 联动仅用于自己获准管理的实验机。确认 SSH 已启用，在虚拟机本地核对主机指纹再登录。网络页会新建备用配置，保留当前连接。请在虚拟机本地启用新配置，避免远程修改地址后失联。
 
@@ -59,9 +59,10 @@ npm test
 npm start
 ```
 
-Linux 工具箱的测试在项目根目录运行 `python3 tests/linux_lab.py`、`python3 tests/linux_studio.py` 和 `python3 tests/command_studio.py`。参考 [Linux 实训说明](linux/guide.txt) 和 [便携版操作指引](studio/使用说明.txt)。
+Linux 工具箱的测试在项目根目录运行 `python3 tests/linux_lab.py`、`python3 tests/linux_studio.py` 和 `python3 tests/command_studio.py`。参考 [Linux 实训说明](linux/guide.txt) 和 [联动操作指引](studio/使用说明.txt)。
 
-下方保留 Windows 5.4 基础模块和 Linux Studio 1.2 的版本记录。6.0 是联动预览版的整体版本号。
+<details>
+<summary>Windows 工具箱使用说明、命令行参数及历史版本记录</summary>
 
 ---
 
@@ -77,7 +78,7 @@ C 打开命令工坊，支持管道、条件、保存方案和导出 Bash 脚本
 
 ## v5.4.0 同学互传与清理中心
 
-两台电脑都解压本版并运行 **启动-LabBoost.bat**。在首页点 **同学互传**，选择连接机房网络的网卡，双方都点 **开启互传**。仅在可信且获准使用的网络上启用。新版互传需要 Windows PowerShell 5.1、.NET Framework 4.8 和本机允许加载内嵌 C#。其他页面不依赖互传模块编译。
+两台电脑都解压本版并运行 **启动-LabBoost.bat**，按 2。在首页点 **同学互传**，选择连接机房网络的网卡，双方都点 **开启互传**。仅在可信且获准使用的网络上启用。新版互传需要 Windows PowerShell 5.1、.NET Framework 4.8 和本机允许加载内嵌 C#。其他页面不依赖互传模块编译。
 
 1. 点击附近设备，或粘贴同学给的完整连接码。连接码由局域网 IPv4 和当前会话证书 SHA256 的前 20 个十六进制字符组成，重新开启后会更新。
 2. 选择或拖入文件，核对对方屏幕上的完整连接码再发送。附近列表靠广播发现，不能证明对方身份。对方核对来源、文件清单与大小后，在 90 秒内接收或拒绝。双方可以同时向对方发文件，每台电脑可同时处理一批发送和一批接收。
@@ -91,7 +92,7 @@ C 打开命令工坊，支持管道、条件、保存方案和导出 Bash 脚本
 
 ## v5.3.0 应用中心与桌面方案
 
-双击根目录的 **启动-LabBoost.bat**。仅在获准管理的 Windows 电脑使用。首页的“一键优化”与旧版“一键武装”相互独立。系统监控、网络和场景预设收在高级工具内。
+双击根目录的 **启动-LabBoost.bat**，按 2。仅在获准管理的 Windows 电脑使用。首页的“一键优化”与旧版“一键武装”相互独立。系统监控、网络和场景预设收在高级工具内。
 
 - **应用中心** 提供 28 款应用，支持搜索、跨分类选择、安装全部。确认后按顺序执行，任务胶囊能展开日志、取消待运行项。除 PCL2 外使用微软应用安装程序提供的 WinGet，限定 winget 源与精确 ID，使用静默与不升级选项。确认前请阅读所选应用的许可条款。网络、系统策略、安装包或 UAC 都可能影响结果，首次登录和游戏内容不包含在内。
 - **下载并启动 PCL2** 独立于 WinGet。运行时获取 [龙腾猫跃的 PCL 正式版 2.99.1.1](https://github.com/Meloong-Git/PCL/tree/827f9a387edb6b54df53ed1edc0c1e07504c7b93)，不随项目分发。安装位置为 %LOCALAPPDATA%\LabBoost\Apps\PCL2\2.99.1.1。先核对本机 EXE，再复用校验通过的缓存或下载 ZIP。只提取指定文件并复核 SHA256。程序更新导致校验不符时保留文件，需自行核对。批量安装不会主动调用启动器。
@@ -125,8 +126,8 @@ C 打开命令工坊，支持管道、条件、保存方案和导出 Bash 脚本
 
 ## v5.0.0 Web 控制台与目录结构
 
-- 根目录只保留 `启动-LabBoost.bat`、`README.md`、`LICENSE`（及 `.github/`、`tests/`）；程序在 `app/`（`LabBoost.ps1`、`config.json`、`modules/`、`web/index.html`），快捷入口在 `shortcuts/`，构建工具在 `tools/`，变更日志在 `docs/CHANGELOG.md`。
-- 双击 `启动-LabBoost.bat` 默认启动本地 Web 控制台：HttpListener 仅监听 `127.0.0.1` 随机端口，高熵 Token 鉴权，写操作仅 POST，零外部依赖/CDN，亮色毛玻璃 Bento 界面。五页：机房仪表盘、课程环境商店（含算法竞赛）、下机收尾中心（交作业打包 + Leave-Clean 隐私擦除）、局域网秒传 2.0（Token + LabDrop 隔离 + 二维码）、进程端口雷达与还原时光机。
+- Windows 工具箱程序在 `app/`（`LabBoost.ps1`、`config.json`、`modules/`、`web/index.html`），快捷入口在 `shortcuts/`，构建工具在 `tools/`，变更日志在 `docs/CHANGELOG.md`。
+- 双击 `启动-LabBoost.bat` 按 2 启动本地 Web 控制台：HttpListener 仅监听 `127.0.0.1` 随机端口，高熵 Token 鉴权，写操作仅 POST，零外部依赖/CDN，亮色毛玻璃 Bento 界面。五页：机房仪表盘、课程环境商店（含算法竞赛）、下机收尾中心（交作业打包 + Leave-Clean 隐私擦除）、局域网秒传 2.0（Token + LabDrop 隔离 + 二维码）、进程端口雷达与还原时光机。
 - 命令行/TUI 兜底不变：`-Cli` 进原 TUI 菜单，`-Auto`/`-Yes`/`-SelfDestruct` 等静默参数不变。
 - 修复流水线跳过步骤进度不递增、-CoursePreset 镜像检测失败回退。v4.3 修复了 v4.2 审查报告的 14 项阻断问题；v5.0.0 新增课程预设、下机交作业打包、运行前后对比与 UI 升级；v4.3.1 修复二阶段审查问题：**UAC 提权参数传递、注册表备份空格键名、下载哈希钉死、备份闸门拆分、非穿透遍历、局域网秒传鉴权**，并做克制的终端/报告 UI 改造（去 Emoji、[OK]/[WARN]/[ERR]/[SKIP]/[>>] 徽章、ANSI VT 配色失败回退、HTML 报告 KPI 卡片）。
 
@@ -144,7 +145,7 @@ DryRun 不改系统设置、不删除软件、不安装组件；但仍会写日�
 
 ## 常用入口
 
-- `启动-LabBoost.bat`：默认 Web 控制台（`--cli` 进 TUI 菜单）；固定 Windows PowerShell 5.1，提权取消与提权后失败严格区分，不会把流水线跑两遍。
+- `启动-LabBoost.bat`：按 2 打开 Web 控制台（`--cli` 进 TUI 菜单）；固定 Windows PowerShell 5.1，提权取消与提权后失败严格区分，不会把流水线跑两遍。
 - `shortcuts\全自动一键运行.bat`：全自动，先打印破坏清单并要求确认（传 `--yes` 才跳过该确认）。
 - `shortcuts\幽灵模式-装完自动销毁.bat`：确认文案涵盖流水线范围与自毁；完成后自毁（跳过 pause 并切到 TEMP 避免锁目录），默认先把日志/报告复制到桌面。
 - `shortcuts\一键导出最简便携包.bat`：导出完整程序包；缺文件会明确失败，不生成残缺包。
@@ -274,3 +275,5 @@ python .\tests\static_validation.py .
 - 下机交作业打包：应急工具箱 [13]，选项目目录、学号/姓名/实验名（记住上次），排除 .git/node_modules/bin/obj/build/dist/__pycache__/.venv/.vs，按 `学号-姓名-实验名_yyyyMMdd.zip` 打到桌面，可同步 U 盘。
 - 运行前后对比：终端汇总与 HTML 报告顶部展示清理空间/DNS 延迟/已装组件/修复异常，汇总末尾给出带真实备份路径的回滚命令与重试命令；HTML 支持状态筛选与一键复制命令（纯离线）。
 - 残留修复：UAC 参数文件空格路径引号、[[WARN] 双括号；dev_uv/dev_openjdk21/dev_maven 不编造哈希，继续用官方 checksum 文件动态校验（official-dynamic），取不到 fail-closed。
+
+</details>

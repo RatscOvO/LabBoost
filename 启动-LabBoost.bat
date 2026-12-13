@@ -1,6 +1,59 @@
 @echo off
 chcp 65001 >nul
-title LabBoost v5.4.0
+setlocal DisableDelayedExpansion
+title LabBoost - Nene OS 6.0
+if /i "%~1"=="--studio" goto studio
+if not "%~1"=="" goto windows
+if not exist "%~dp0studio\server.js" goto windows
+:home
+echo.
+echo     LabBoost   /   Nene OS 6.0
+echo     ------------------------------------------
+echo      [1]  Nene OS      Linux 联动、终端与文件
+echo      [2]  Windows      应用中心、清理与同学互传
+echo      [0]  退出
+echo.
+choice /c 120 /n /m "请选择 [1/2/0] "
+if errorlevel 3 exit /b 0
+if errorlevel 2 goto windows
+if errorlevel 1 goto studio
+exit /b 0
+
+:studio
+set "NODE_OPTIONS="
+set "NODE_PATH="
+pushd "%~dp0studio" || goto missing
+if not exist server.js goto failed
+where node.exe >nul 2>nul || goto neednode
+node.exe -e "process.exit(process.versions.node.split('.')[0]==='24'?0:1)" || goto neednode
+for %%D in (ssh2 ws @xterm\xterm @xterm\addon-fit) do if not exist "node_modules\%%D\package.json" goto install
+goto launch
+:install
+where npm.cmd >nul 2>nul || goto neednode
+echo 正在安装工作台依赖，首次启动需要联网...
+call npm.cmd ci --omit=optional --ignore-scripts --no-audit --no-fund
+if errorlevel 1 goto failed
+:launch
+echo 正在打开 Nene OS，请保留此窗口。
+node.exe server.js
+if errorlevel 1 goto failed
+popd
+exit /b 0
+:neednode
+echo 请安装 Node.js 24 和 npm 后重试。Windows 工具箱可独立使用。
+goto back
+:failed
+echo 工作台启动失败，请检查上方提示和 README.md。
+:back
+popd
+if not "%~1"=="" exit /b 1
+goto home
+:missing
+echo 未找到 studio 目录，请完整解压源码。
+exit /b 1
+
+:windows
+title LabBoost - Windows 5.4
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%app\LabBoost.ps1"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

@@ -2487,7 +2487,7 @@ function Start-LabWebUI {
                         $node = Join-Path $studioRoot "runtime\node.exe"
                         $entry = Join-Path $studioRoot "server.js"
                         if (!(Test-Path -LiteralPath $entry -PathType Leaf) -or !(Test-Path -LiteralPath $node -PathType Leaf)) {
-                            Send-LabWebJson $context 404 @{ok=$false;message="请完整解压 Nene OS 便携包，或直接双击 Nene-OS.cmd"}; break
+                            Send-LabWebJson $context 404 @{ok=$false;message="源码版请双击启动-LabBoost.bat 并按 1，最简包需另行下载完整源码"}; break
                         }
                         if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ne "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088") {
                             Send-LabWebJson $context 409 @{ok=$false;message="运行环境校验失败，请重新解压"}; break

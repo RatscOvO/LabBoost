@@ -2303,7 +2303,7 @@ safeInit("Linux 实训", function () {
 });
 safeInit("Nene OS",function(){
   $("openStudio").onclick=function(){
-    confirmDialog("启动 Nene OS","打开独立的本机 SSH 工作台。将继承本控制台的权限，建议用普通用户直接运行完整包里的 Nene-OS.cmd。","打开工作台",false).then(function(yes){
+    confirmDialog("启动 Nene OS","打开独立的本机 SSH 工作台。将继承本控制台的权限，建议用普通用户打开启动-LabBoost.bat 并按 1。","打开工作台",false).then(function(yes){
       if(!yes)return;
       api("/api/studio",{method:"POST",timeoutMs:20000}).then(function(){toast("ok","工作台启动中，保留新开的窗口");}).catch(function(e){toast("err",e.message);});
     });

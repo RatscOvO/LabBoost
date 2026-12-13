@@ -107,7 +107,13 @@ import re as _re
 assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
 bat = (root/"启动-LabBoost.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v5.4.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+if not opts.portable:
+    launchers = {p.name for p in root.iterdir() if p.suffix.lower() in {".bat", ".cmd", ".ps1"}}
+    assert launchers == {"启动-LabBoost.bat"}, launchers
+    assert (root / "studio/server.js").is_file()
+    assert "choice /c 120" in bat and "--studio" in bat and "node.exe server.js" in bat
+    assert bat.index('if not "%~1"=="" goto windows') < bat.index("choice /c") < bat.index("net session")
+assert "title LabBoost - Windows 5.4" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
 assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
 changelog = (root/"docs/CHANGELOG.md").read_text(encoding="utf-8")

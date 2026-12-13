@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), all=q=>[...document.querySelectorAll(q)];
 const historyList=new Map(),activities=[];let loginVersion=0;
 const peers=new Map(),pending=new Map(),secret=location.hash.slice(1)||sessionStorage.getItem('studio-token');
-if(!secret){document.querySelector('main').textContent='本机连接已过期，请重新运行 Nene-OS.cmd。';throw Error('请用启动器打开页面')}
+if(!secret){document.querySelector('main').textContent='本机连接已过期，请重新运行启动-LabBoost.bat 并按 1。';throw Error('请用启动器打开页面')}
 sessionStorage.setItem('studio-token',secret);history.replaceState(null,'','/');
 const ws=new WebSocket('ws://'+location.host+'/link',secret);
 let seq=0,current=null,page='shell',busy=0,local={},lastAction=Date.now(),toastTimer,follow=false,transferring=false;
