@@ -14,6 +14,7 @@ $appDir = Join-Path $RootDir "app"
 . (Join-Path $appDir "modules\Reliability.ps1")
 . (Join-Path $appDir "modules\SoftwareInstaller.ps1")
 . (Join-Path $appDir "modules\LabToolkit.ps1")
+. (Join-Path $appDir "modules\Nearby.ps1")
 . (Join-Path $appDir "modules\WebUI.ps1")
 
 . (Join-Path $appDir "modules\ComfortOpt.ps1")
@@ -119,6 +120,93 @@ try {
         $blocked = $false
         try { Invoke-LabQuickRemoval @{settings=@{}} $tempBase } catch { $blocked=$_.Exception.Message -like "备份未成功*" }
         Assert-True $blocked "备份不完整时没有中止"
+    }
+
+    Invoke-UnitTest "同学互传使用真实子网掩码，拒绝自身、跨网段及广播" {
+        Initialize-LabPeerType
+        Assert-True ([LabNearby]::OnLink("10.1.2.50","255.255.254.0","10.1.3.80")) "/23 同子网识别错误"
+        foreach ($ip in @("10.1.2.50","10.1.2.128","10.1.2.127","10.1.2.0","10.1.3.80")) {
+            Assert-True (-not [LabNearby]::OnLink("10.1.2.50","255.255.255.128",$ip)) "不应接受 $ip"
+        }
+    }
+    Invoke-UnitTest "连接证书每次重新生成，私钥可用" {
+        $a=New-LabPeerCertificate
+        $b=New-LabPeerCertificate
+        try { Assert-True ($a.HasPrivateKey -and $b.HasPrivateKey -and $a.Thumbprint -ne $b.Thumbprint) "互传证书无效" }
+        finally { $a.Dispose(); $b.Dispose() }
+    }
+    Invoke-UnitTest "互传保留正常名称，拒绝路径穿越、设备名与备用数据流" {
+        Initialize-LabPeerType
+        Assert-True ([LabNearby]::CheckedName("路由 实训.hcl") -eq "路由 实训.hcl") "中文名损坏"
+        foreach ($name in @("..","nul.txt","a/b","..\x","x:evil","COM1","test.",("a"+[char]0x202e+"txt"))) {
+            $bad = $false
+            try { $null=[LabNearby]::CheckedName($name) } catch { $bad=$true }
+            Assert-True $bad "未拒绝 $name"
+        }
+    }
+    Invoke-UnitTest "清理选择仅包含已确认的登记项摘要，参数变化后旧摘要失效" {
+        $item = @{DisplayName="Test";Publisher="A";PSPath="key";QuietUninstallString="one"}
+        $first=Get-LabRemovalKey $item
+        $item.QuietUninstallString="two"
+        Assert-True ($first -ne (Get-LabRemovalKey $item)) "变更未识别"
+        $q=New-LabRemovalTask @{ids=@($first,$first);confirm=$true}
+        Assert-True ($q.args[3] -ceq $first) "选择参数不正确"
+        foreach ($body in @(@{ids=@($first);confirm="true"},@{ids=@("abc -Auto");confirm=$true},@{ids=@();confirm=$true})) {
+            $blocked=$false
+            try { $null=New-LabRemovalTask $body } catch { $blocked=$true }
+            Assert-True $blocked "不应放行清理请求"
+        }
+    }
+    Invoke-UnitTest "完整下载残片仅在哈希匹配时离线恢复" {
+        function Update-LabDownloadState { param($Fields) }
+        function Get-LabEffectiveDownloadProxy { throw "不应联网" }
+        $out = Join-Path $tempBase "resume.dat"
+        [IO.File]::WriteAllText("$out.part","LabBoost local cache")
+        $sha = (Get-FileHash -LiteralPath "$out.part" -Algorithm SHA256).Hash
+        $wrong=Invoke-LabDownload -Urls @() -OutFile $out -ExpectedSha256 ("0"*64) -MinSizeBytes 4
+        Assert-True (-not $wrong -and -not (Test-Path -LiteralPath $out)) "错误残片被接受"
+        $ok=Invoke-LabDownload -Urls @() -OutFile $out -ExpectedSha256 $sha -MinSizeBytes 4
+        Assert-True ($ok -and (Get-FileHash -LiteralPath $out).Hash -eq $sha) "没有恢复完整残片"
+    }
+
+
+    Invoke-UnitTest "全角字符和零宽间隔仅用于发现，防护软件不参与自动清理" {
+        $rules=(Get-Content -LiteralPath (Join-Path $appDir "config.json") -Raw -Encoding UTF8 | ConvertFrom-Json).bloatwareRules
+        $obfuscated="３ ６"+[char]0x200b+"０画报"
+        Assert-True ((Get-LabBundleSignal $obfuscated) -eq "360 系列") "漏掉变体品牌"
+        foreach ($name in @("360安全卫士","360杀毒","360安全卫士 企业版","360全景照片",$obfuscated,"360画报 教学版")) {
+            $item=@{DisplayName=$name;Publisher="北京奇虎科技有限公司"}
+            Assert-True (-not (Test-LabQuickTarget $item $rules)) "误匹配 $name"
+        }
+        $item=@{DisplayName="360画报";Publisher="北京奇虎科技有限公司"}
+        Assert-True (Test-LabQuickTarget $item $rules) "标准名称未识别"
+    }
+    Invoke-UnitTest "一键清理仅处理预览中选择且未发生变化的项目" {
+        $rules=(Get-Content -LiteralPath (Join-Path $appDir "config.json") -Raw -Encoding UTF8 | ConvertFrom-Json).bloatwareRules
+        $source=@{DisplayName="360画报";Publisher="北京奇虎科技有限公司";PSPath="synthetic";InstallLocation="C:\Demo"}
+        $plan=New-LabRemovalTask @{confirm=$true;ids=@((Get-LabRemovalKey $source))}
+        $seen=[System.Collections.ArrayList]::new()
+        function Test-IsAdministrator { return $true }
+        function New-LabPreRunBackup { return @{Status="Success"} }
+        function Get-LabRunClues {}
+        function Get-LabBundleClues {}
+        function Get-LabRemovalPreview {}
+        function Test-Path { param($LiteralPath) return ($LiteralPath -like "HKLM:\SOFTWARE\Microsoft\*") }
+        function Get-ItemProperty { param($Path) $source; @{DisplayName="360压缩";Publisher="北京奇虎科技有限公司";PSPath="other"} }
+        function Get-LabQuietRemoval { param($item) @{file=$item.DisplayName;params=@()} }
+        function Start-Process {
+            param($FilePath,$ArgumentList,[switch]$PassThru)
+            [void]$seen.Add($FilePath)
+            $mock=[pscustomobject]@{ExitCode=0}
+            $mock | Add-Member ScriptMethod WaitForExit { return $true }
+            return $mock
+        }
+        Invoke-LabQuickRemoval -Config @{settings=@{};bloatwareRules=$rules} -RootDir $tempBase -RemovalKeys $plan.args[3]
+        Assert-True ($seen.Count -eq 1 -and $seen[0] -eq "360画报") "清理越界"
+        $source.DisplayVersion="changed"
+        $stopped=$false
+        try { Invoke-LabQuickRemoval -Config @{settings=@{};bloatwareRules=$rules} -RootDir $tempBase -RemovalKeys $plan.args[3] } catch { $stopped=$true }
+        Assert-True ($stopped -and $seen.Count -eq 1) "旧选择未失效"
     }
 
     # 1. P0 自毁防误删：保留 app\LabProfile.zip、docs 下个人作业、无关 README.md

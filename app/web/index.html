@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LabBoost v5.3.0 本地控制台</title>
+<title>LabBoost v5.4.0 本地控制台</title>
 <style>
 :root{
   --blue:#2563EB; --blue-dark:#1D4ED8; --green:#10B981; --amber:#F59E0B; --red:#EF4444;
@@ -400,6 +400,89 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
 .modal{max-height:88vh;overflow:auto}
 @media(max-width:900px){.quick-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:820px){.layout{grid-template-columns:minmax(0,1fr)}nav.side button{flex-shrink:0}}
+/* 5.4 统一界面 */
+.grid>.card,.grid>div,.table-scroll{min-width:0}
+.table-scroll{max-width:100%;overflow:auto}
+.result-box,.modal-body{overflow-wrap:anywhere}
+#page-radar .g-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:820px){#page-radar .g-2{grid-template-columns:minmax(0,1fr)}}
+:root{--blue:#2967e7;--blue-dark:#144cb8;--ink:#152c4a;--muted:#536985;--card:rgba(255,255,255,.82);--line:rgba(78,115,168,.18);--radius:22px;--shadow:0 9px 28px rgba(49,84,146,.07)}
+[hidden]{display:none!important}
+html:not([data-theme="soft"]):not([data-theme="night"]) body{background:radial-gradient(ellipse at 3% 0%,#cdefff,transparent 45%),radial-gradient(ellipse at 95% 28%,#e1e2ff,transparent 42%),linear-gradient(160deg,#edf6ff 5%,#f6f9ff 55%,#e4f9f6);background-attachment:fixed}
+.wrap{max-width:1320px;padding-top:24px}
+header.top{margin:0 3px 22px}
+h1{font-size:23px;letter-spacing:-.6px}
+.logo,.btn.primary,nav.side button.active{background:linear-gradient(120deg,#2973f6,#425ee3);box-shadow:0 5px 14px #2563eb2e,inset 0 1px 0 #ffffff55}
+.logo{border-radius:16px}
+.layout{gap:22px;grid-template-columns:198px minmax(0,1fr)}
+nav.side{padding:12px;border-radius:24px}
+nav.side button{font-weight:500;padding:13px;gap:13px;margin:4px 0}
+nav.side button.active{color:#fff!important}
+nav.side .nav-note{padding:16px 8px 7px;margin-top:14px;border-top:1px solid var(--line);font-size:12px}
+.card,.hero,nav.side{border:1px solid rgba(255,255,255,.68);box-shadow:var(--shadow),inset 0 1px 0 #ffffff38}
+.card{padding:21px}
+.card:hover{transform:none}
+.card h2{font-size:17px;margin-bottom:9px}
+.card .desc,.metric-sub{font-size:13px;line-height:1.75;overflow-wrap:anywhere}
+.grid{gap:16px}
+.hero{padding:24px 28px;border-radius:26px;background:linear-gradient(110deg,rgba(255,255,255,.55),rgba(190,232,255,.43) 53%,rgba(178,213,255,.5)),var(--card)}
+.hero .orb{width:50px;height:50px;box-shadow:inset 0 -5px 12px #0001,0 0 0 7px #ffffff78,0 7px 22px #347eda42}
+.hero .orb:before{content:"";position:absolute;inset:18% 23% 35% 21%;border-radius:50%;background:linear-gradient(#ffffff9c,transparent);transform:rotate(-22deg)}
+.hero .hero-sub{max-width:520px}
+.hero-arm{padding:12px 22px;font-size:15px}
+.hero-caps{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:22px}
+.hero-cap{border-radius:15px;padding:12px 14px;flex-wrap:wrap;justify-content:space-between}
+.hero h2{letter-spacing:-.5px}
+.btn,.theme-select{border-radius:13px;min-height:39px}
+.btn.small{min-height:33px}
+.btn:hover:not(:disabled),.app-tile:hover{transform:translateY(-1px);box-shadow:0 6px 15px #0e55bc17}
+button:focus-visible,summary:focus-visible,.dropzone:focus-visible{outline:3px solid #68afea;outline-offset:3px}
+.shortcuts54{margin:16px 0;display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.shortcuts54 button{background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:19px;display:flex;align-items:center;gap:14px;padding:16px;text-align:left;color:var(--ink);transition:transform .2s var(--spring)}
+.shortcuts54 button:hover{transform:translateY(-3px)}
+.shortcuts54 svg{width:43px;height:43px;padding:10px;flex:none;background:linear-gradient(130deg,#16c6bd,#2686f0);color:white;border-radius:14px}
+.shortcuts54 button:nth-child(2) svg{background:linear-gradient(135deg,#6c94fe,#8466df)}
+.shortcuts54 button:nth-child(3) svg{background:linear-gradient(135deg,#fbb464,#ed6f70)}
+.shortcuts54 b{font-size:15px}
+.shortcuts54 small{display:block;color:var(--muted);margin-top:4px;font-size:12px}
+.quick-app{background:linear-gradient(120deg,#e9fcff77,#d7e8ff52),var(--card)}
+.flight{display:flex;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(120deg,#caefff48,#abbfff60),var(--card);padding:25px 28px;margin-bottom:16px}
+.flight h2{font-size:22px}
+.flight>div{min-width:0}
+.flight-art{width:min(28%,245px);color:#669ad7;filter:drop-shadow(3px 11px 8px #377adb24)}
+#nearIdentity{margin-top:18px}
+#nearIdentity p{margin:0}
+#nearCode{font:600 15px/1.6 Consolas,monospace;overflow-wrap:anywhere}
+#nearNic{max-width:100%}
+#nearNavDot{margin-left:auto}
+#nearPeers{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:15px}
+.peer-columns{grid-template-columns:repeat(2,minmax(0,1fr))}
+#nearDrop{display:block;font-size:13px;color:var(--muted);padding:22px;margin-bottom:10px}
+#nearDrop b{font-size:15px;color:var(--blue)}
+.transfer{padding:15px 16px;margin:14px 0;border-radius:16px;background:rgba(70,139,234,.09);font-size:14px}
+.transfer ul{overflow-wrap:anywhere;max-height:180px;overflow:auto;padding-left:18px}
+.transfer p.desc{margin-top:8px}
+#nearSelection{max-height:110px;overflow:auto}
+#nearStatus.show{margin-bottom:14px}
+summary{cursor:pointer;font-size:14px;font-weight:600}
+details .desc{margin-top:10px!important}
+.clean-row{display:flex;align-items:center;gap:12px;padding:16px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.clean-row input{flex:none;width:18px;height:18px;accent-color:var(--blue)}
+.clean-row small{display:block;color:var(--muted);margin-top:6px}
+.clean-row b{font-size:14px}
+#cleanList{margin:6px 0 18px}
+#storeGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+html[data-theme="night"] .hero,html[data-theme="night"] .quick-app,html[data-theme="night"] .flight{background:linear-gradient(115deg,#1d364fc9,#263557c4);border-color:var(--line)}
+html[data-theme="night"] .field label,html[data-theme="night"] .dropzone b,html[data-theme="night"] .notes,html[data-theme="night"] .modal-body,html[data-theme="night"] .empty,html[data-theme="night"] table,html[data-theme="night"] .theme-select,html[data-theme="night"] th{color:var(--ink)}
+html[data-theme="night"] option{background:#172843}
+html[data-theme="night"] .app-tile,html[data-theme="night"] .shortcuts54 button{background:#1e304dc2}
+html[data-theme="soft"]{--muted:#655e50}
+html[data-theme="soft"] .hero,html[data-theme="soft"] .flight{background:linear-gradient(120deg,#ffeed4,#e2f6ee)}
+@media(max-width:1120px){.hero-main>div:nth-child(2){flex:1}.hero-caps{grid-template-columns:repeat(3,1fr)}#storeGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.shortcuts54 button{gap:9px;padding:12px}}
+@media(max-width:950px){.layout{grid-template-columns:175px minmax(0,1fr);gap:14px}.shortcuts54 small{display:none}.peer-columns{grid-template-columns:1fr}.card{padding:16px}.hero-cap{padding:9px}}
+@media(max-width:820px){.layout{grid-template-columns:minmax(0,1fr)}nav.side{padding:6px}nav.side button{padding:10px;margin:0}.wrap{padding-top:14px}.flight-art{width:22%}.hero{padding:20px}.hero h2{font-size:20px}}
+@media(max-width:620px){.flight-art{display:none}.shortcuts54{gap:7px}.shortcuts54 button{flex-direction:column;align-items:center;padding:11px 3px}.shortcuts54 b{font-size:13px}.shortcuts54 svg{width:34px;height:34px;padding:7px;border-radius:11px}.hero-caps{grid-template-columns:repeat(2,1fr);gap:7px}.hero-cap:last-child{grid-column:span 2}.hero-main{gap:14px}.hero .orb{width:38px;height:38px}.hero-arm{width:100%}#storeGrid{grid-template-columns:minmax(0,1fr)}.top-pills{gap:5px}header.top{margin-bottom:12px}.pill{font-size:12px;padding:6px 8px}.g-dash{grid-template-columns:minmax(0,1fr)}.g-dash>.span2,.g-dash>.span4{grid-column:span 1}.g-3,.g-2{grid-template-columns:minmax(0,1fr)}.grid>.card{min-width:0}.queue-item{flex-wrap:wrap}.modal{max-width:calc(100vw - 22px)}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
@@ -409,8 +492,8 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
       <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z" fill="#fff" stroke="none"/></svg>
     </div>
     <div>
-      <h1>LabBoost 本地控制台</h1>
-      <div class="sub">应用安装 · 桌面优化 · 课程部署 · 下机收尾</div>
+      <h1>LabBoost</h1>
+      <div class="sub">机房工作台 · 本机运行</div>
     </div>
     <div class="top-pills">
       <span class="pill"><span class="dot" id="pillAdminDot"></span><span id="pillAdmin">管理员：检测中</span></span>
@@ -435,6 +518,8 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
       <button type="button" data-page="store">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg>
         应用中心</button>
+      <button type="button" data-page="nearby"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 3 10l7 3 3 8 8-18Z M10 13 21 3"/></svg>同学互传<span id="nearNavDot" class="dot" hidden></span></button>
+      <button type="button" data-page="cleanup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 21 4-8 4-3 4 4-3 4-9 3Z M13 12l8-9 M4 3v5M1.5 5.5h5 M20 15v5m-2.5-2.5h5"/></svg>清理中心</button>
       <button type="button" data-page="courses">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
         课程商店</button>
@@ -443,11 +528,11 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
         下机收尾</button>
       <button type="button" data-page="lan">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.3" fill="currentColor" stroke="none"/></svg>
-        局域网秒传</button>
+        手机扫码</button>
       <button type="button" data-page="radar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 19 5"/></svg>
         进程雷达 / 还原</button>
-      <div class="nav-note">所有写操作都会二次确认。后端未实现或执行失败时，页面会如实显示返回信息，不会假装成功。</div>
+      <div class="nav-note">两台电脑用「同学互传」。手机浏览器用「手机扫码」。</div>
     </nav>
 
     <main>
@@ -478,6 +563,11 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
           </div>
         </div>
 
+        <div class="shortcuts54">
+          <button id="nearShortcut"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 3 10l7 3 3 8 8-18Z M10 13 21 3"/></svg><span><b>同学互传</b><small>发现附近的电脑</small></span></button>
+          <button id="goClean"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 21 4-8 4-3 4 4-3 4-9 3Z M13 12l8-9 M4 3v5M1.5 5.5h5 M20 15v5m-2.5-2.5h5"/></svg><span><b>清理中心</b><small>检查可疑的捆绑软件</small></span></button>
+          <button id="goLeave"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v14H4z M8 7V3h8v4 M9 13l2 2 4-4"/></svg><span><b>下机收尾</b><small>打包作业与隐私检查</small></span></button>
+        </div>
         <div class="grid g-2 quick-grid">
           <div class="card">
             <h2>桌面与流畅度</h2>
@@ -490,7 +580,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
               </select>
               <button class="btn small" id="restoreStyle">还原桌面</button>
             </div>
-            <label class="check-line"><input type="checkbox" id="cleanBundled">同时静默卸载已核实的捆绑软件</label>
+            <label class="check-line"><input type="checkbox" id="cleanBundled">同时清理匹配软件（含部分浏览器）</label>
             <button class="btn primary" id="quickStyle">一键优化</button>
             <div class="result-box" id="styleResult"></div>
           </div>
@@ -616,6 +706,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
             <button class="btn small" id="selectVisible">选中当前结果</button>
             <button class="btn small" id="clearStore">清空选择</button>
             <button class="btn primary" id="storeGo" disabled>安装所选（0）</button>
+            <button class="btn" id="storeFailed" hidden>选中失败项</button>
             <button class="btn" id="storeAll" disabled>安装全部</button>
           </div>
           <div class="result-box" id="storeResult"></div>
@@ -710,11 +801,67 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
       </section>
 
       <!-- ============ 4 局域网秒传 ============ -->
+      <section class="page" id="page-nearby">
+        <div class="flight card">
+          <div><h2>同学互传 <span class="badge gray" id="nearState">未开启</span></h2>
+            <p class="desc">两台电脑都在这里开启互传。仅发送选中的文件，接收前由对方确认。</p>
+            <div class="btn-row"><select id="nearNic" class="theme-select" aria-label="选择局域网网卡"></select>
+              <button class="btn primary" id="nearStart" disabled>开启互传</button>
+              <button class="btn danger" id="nearStop" hidden>停止互传</button>
+              <button class="btn small" id="nearRefresh">刷新</button>
+            </div>
+            <div id="nearIdentity" hidden><p class="desc">我的连接码 · 每次开启都会更新</p>
+              <div class="btn-row"><code id="nearCode"></code><button class="btn small" id="copyNear">复制</button></div>
+            </div>
+          </div>
+          <svg class="flight-art" viewBox="0 0 240 118" aria-hidden="true">
+            <path d="M8 94C83 145 110 41 52 53C12 62 64 122 139 76" stroke="currentColor" stroke-width="2.5" stroke-dasharray="6 5" opacity=".6" fill="none"/>
+            <g transform="rotate(-7 160 55)"><path d="m102 40 122-22-52 83-22-38z" fill="#fafdff"/><path d="m150 63 74-45-80 70z" fill="#3065c9"/><path d="m102 40 122-22-80 70-5-32z" fill="#88c6ff"/><path d="m102 40 122-22-85 38z" fill="#eefaff"/><path d="m150 63 74-45-52 83z" fill="#4c96fc"/></g>
+          </svg>
+        </div>
+        <div id="nearStatus" class="result-box" role="status"></div>
+        <div class="grid g-2 peer-columns">
+          <div class="card">
+            <h2>发送给同学</h2>
+            <p class="desc" id="nearTip">使用同一局域网的有线或无线网卡，避开虚拟网卡。</p>
+            <div id="nearPeers"></div>
+            <div class="field"><label for="nearTarget">对方连接码</label>
+              <input type="text" id="nearTarget" placeholder="点选附近设备，或粘贴对方的连接码" autocomplete="off" spellcheck="false"></div>
+            <label class="dropzone" id="nearDrop" tabindex="0" role="button"><b>选择或拖入文件</b><br>支持任意格式，每批最多 64 个<input hidden type="file" multiple id="nearFiles"></label>
+            <p class="desc" id="nearSelection">还没选择文件</p>
+            <div class="btn-row"><button id="nearSend" class="btn primary" disabled>核对并发送</button><button class="btn" id="nearClear">清空</button></div>
+            <div id="nearOutgoing"></div>
+          </div>
+          <div class="card">
+            <h2>接收文件</h2>
+            <p class="desc" id="nearFolder">保存在桌面的 LabBoost_收件箱，独立于扫码共享目录。</p>
+            <div id="nearIncoming" aria-live="polite"></div>
+            <p class="desc">只接受与你核对过的文件。文件不会自动打开，部分特殊文件会追加 .download 后缀。</p>
+            <details><summary>找不到同学？</summary><p class="desc">先确认双方选对网卡，并核对连接码。广播被限制时可手填连接码。同一 Wi-Fi 也可能隔离客户端，无法直连时请联系机房管理员。</p></details>
+          </div>
+        </div>
+      </section>
+      <section class="page" id="page-cleanup">
+        <div class="card">
+          <h2>清理中心</h2>
+          <p class="desc">合并检查卸载登记、启动项与常见残留目录。确认一次后自动备份、卸载、清理失效启动项并复查。保护类软件请用系统卸载。</p>
+          <div class="btn-row">
+            <button class="btn primary" id="cleanDeep">一键深度清理</button>
+            <button class="btn" id="cleanScan">只检查，不卸载</button>
+            <button class="btn" id="controlApps">系统卸载</button>
+            <button class="btn" id="cleanPick">全选可处理项 / 清空</button>
+          </div>
+          <p class="desc" style="margin-top:16px" id="cleanSummary">自动处理范围包括匹配的 360 压缩、画报、壁纸、桌面、软件管家及浏览器等。一次最多 64 项，确认前可查看名单。</p>
+          <div id="cleanList" aria-live="polite"></div>
+          <button class="btn danger" id="cleanRun" disabled>卸载所选（0）</button>
+          <div class="result-box" id="cleanResult"></div>
+        </div>
+      </section>
       <section class="page" id="page-lan">
         <div class="grid g-2">
           <div class="card qr-box">
             <h2 style="justify-content:center">局域网秒传 3.0</h2>
-            <p class="desc">启动后，同一局域网内的手机 / 电脑扫码即可打开传输页，无需流量、无需登录。</p>
+            <p class="desc">仅在可信网络开启。扫码设备可访问共享目录和文字记录，使用后请停止。此入口为 HTTP，单文件上传上限 500 MB。</p>
             <div id="qrArea"><div class="qr-placeholder">秒传未启动<br>点击下方「启动秒传」后<br>这里会显示二维码</div></div>
             <div class="url-line">
               <input type="text" id="lanUrl" readonly placeholder="启动后显示访问地址">
@@ -795,7 +942,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
     </main>
   </div>
 
-  <div class="foot">LabBoost v5.3.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
+  <div class="foot">LabBoost v5.4.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
 </div>
 
 <!-- confirm modal -->
@@ -2187,13 +2334,16 @@ function onStatusV52(s) {
     : score != null && score >= 55 ? "基本就绪，有几项可优化" : "建议先一键武装";
   $("heroSub").textContent = (s.isAdmin ? "管理员已提权" : "未提权，部分功能受限") + " · " +
     (netPending ? "网络后台探测中" : netOnline ? "网络在线" + (validMetric(net.latencyMs) ? "，延迟 " + num(net.latencyMs) + " ms" : "") : "网络离线") +
-    (score == null ? "" : " · 安全评分 " + Math.round(score) + " 分") + "。点右侧按钮可查看当前配置清单并一键武装。";
+    (score == null ? "" : " · 安全评分 " + Math.round(score) + " 分") + "。";
   if (hasCpu && hasMem) {
     monitorHistory.push({ t: Date.now(), cpu: clampPct(s.cpuPercent), mem: clampPct(s.memoryPercent) });
     if (monitorHistory.length > 60) monitorHistory.shift();
     drawMonitorChart();
   }
   renderQueue(s.task);
+  if (window.labStoreProgress) window.labStoreProgress(s.task);
+  if (window.labCleanProgress) window.labCleanProgress(s.task);
+  if (window.labPeerResync && s.nearbyActive) window.labPeerResync();
 }
 safeInit("首页一键武装入口", function () {
   $("btnHeroArm").addEventListener("click", function () { $("btnArm").click(); });
@@ -2664,6 +2814,7 @@ safeInit("默认空状态与命令面板", function () {
 
 /* 应用中心与桌面方案，所有入队请求只发送一次。 */
 safeInit("应用中心", function () {
+  var failedApps = [];
   var apps = [], chosen = {}, group = "全部", winget = false, busy = false, fetching = false;
   var buttons = ["storeAll","storeGo","openPcl","quickStyle","restoreStyle"];
   function available(a) { return a.id === "pcl" || winget; }
@@ -2752,10 +2903,21 @@ safeInit("应用中心", function () {
     var s = $("deskStyle");
     var msg = restore ? "还原首次应用本方案前的 14 项 Windows 设置。不会重新安装已卸载的程序。"
       : s.options[s.selectedIndex].text + "\n\n保存原值后调整明暗主题、透明效果、字体、窗口与任务栏动画、菜单延迟、文件扩展名、资源管理器起始页、搜索图标、键盘重复和后台游戏回录。";
-    if (clean) msg += "\n\n另行备份后自动卸载匹配的 2345 好压、看图王、加速浏览器、快压、小鸟壁纸、360 压缩、壁纸和画报。只处理名称、厂商和卸载方式都通过检查的机器级项目。卸载无法通过还原桌面撤销。";
+    if (clean) msg += "\n\n另行备份后自动卸载匹配的 2345 好压、看图王、加速浏览器、快压、小鸟壁纸、360 压缩、壁纸、画报、桌面、软件管家和浏览器。请先保存浏览器数据。只处理名称、厂商和卸载方式都通过检查的机器级项目。卸载无法通过还原桌面撤销。";
     submit({action:"desktopPlan", style:restore ? "restore" : s.value, clean:clean}, restore ? "还原桌面" : "一键优化",
       msg + "\n\n部分设置重新登录后生效。", "styleResult", restore ? "确认还原" : "开始优化", clean);
   }
+  window.labStoreProgress=function(task) {
+    var list=task && Array.isArray(task.queue) ? task.queue : [];
+    failedApps=list.filter(function(q){return q.kind==="storeInstall" && q.state==="failed";}).map(function(q){return q.label;});
+    $("storeFailed").hidden=!failedApps.length;
+  };
+  $("storeFailed").onclick=function(){
+    chosen={}; group="全部"; $("storeSearch").value="";
+    apps.filter(available).forEach(function(a){ if(failedApps.indexOf(a.name)>=0)chosen[a.id]=true; });
+    draw();
+    if(!selected().length)showResult("storeResult","warn","本次失败的应用当前不可用，请检查 WinGet。");
+  };
   pageLoaders.store = loadStore;
   $("storeRetry").onclick = loadStore;
   $("storeGroups").onclick = function (e) { if (e.target.tagName === "BUTTON") { group = e.target.textContent; draw(); } };
@@ -2778,6 +2940,222 @@ safeInit("应用中心", function () {
   cmdCommands.push({label:"应用中心 · 游戏与创作",hint:"导航",run:function () { gotoPage("store"); }});
   cmdCommands.push({label:"下载并启动 PCL2",hint:"应用",run:function () { gotoPage("dashboard"); $("openPcl").click(); }});
   update();
+});
+
+safeInit("同学互传", function () {
+  var files = [], active = false, sending = false, refreshing = false, changing = false;
+  var myCode = "", notified = "", peersKey = "", lastNic = "";
+  function info(kind, msg) { showResult("nearStatus", kind, msg); }
+  function failed(e) { info("err", e.message || String(e)); }
+  function controls() {
+    $("nearStart").disabled = changing || !$("nearNic").value;
+    $("nearStop").disabled = changing;
+    $("nearSend").disabled = !active || sending || !files.length || !$("nearTarget").value.trim();
+    $("nearClear").disabled = sending;
+    $("nearFiles").disabled = sending;
+  }
+  function action(op, id) {
+    if (changing) return;
+    changing = true;
+    controls();
+    api("/api/nearby", {method:"POST", timeoutMs:24000, headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({op:op, confirm:true, id:id || "", ip:$("nearNic").value})}).then(function (r) {
+      if (!r.ok) throw new Error(r.message);
+      hideResult("nearStatus");
+      if (op === "stop") { files=[]; $("nearTarget").value=""; selection(); }
+    }).catch(failed).then(function () { changing=false; controls(); refresh(); });
+  }
+  function job(box, j, incoming) {
+    if (!j) {
+      box._rendered="";
+      box.innerHTML = incoming ? '<div class="empty-state">暂时没有收件请求</div>' : "";
+      return;
+    }
+    var wait = j.phase === "waiting", total = Number(j.total);
+    var pct = j.phase === "done" ? 100 : total ? Math.min(99, Math.floor(Number(j.done)*100/total)) : 0;
+    var title = {connecting:"正在连接",waiting:incoming?"同学想发来文件":"等待对方接收",transfer:"正在传输",done:"已完成",error:"未完成"}[j.phase];
+    var names = (j.names || []).map(function(n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    var html = '<div class="transfer"><b>' + esc(title) + " · " + esc(j.address) + '</b><ul>' + names + '</ul>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div><p class="desc">' + fmtSize(j.done) + " / " + fmtSize(total) +
+      " · 已校验 " + Number(j.finished) + " 个" + (j.message ? "<br>" + esc(j.message) : "") + '</p><div class="btn-row">';
+    if (wait && incoming) {
+      html += '<button class="btn primary" data-answer="accept">接收这一批</button><button class="btn danger" data-answer="decline">拒绝</button>';
+      if (notified !== j.id) { notified=j.id; toast("ok","收到文件请求，请到「同学互传」核对"); }
+    } else if (j.phase === "transfer" || wait || j.phase === "connecting") {
+      html += '<button class="btn danger small" data-answer="cancel">取消传输</button>';
+    }
+    html += "</div></div>";
+    if (box._rendered !== html + j.id) {
+      box._rendered = html + j.id;
+      box.innerHTML = html;
+      eachNode(box,"[data-answer]",function (b) { b.onclick=function () { action(b.getAttribute("data-answer"),j.id); }; });
+    }
+  }
+  function render(r) {
+    active = r.active === true;
+    $("nearState").textContent = active ? "可被发现" : "未开启";
+    $("nearState").className = active ? "badge green" : "badge gray";
+    $("nearStart").hidden = $("nearNic").hidden = active;
+    $("nearIdentity").hidden = $("nearStop").hidden = !active;
+    $("nearNavDot").hidden = !active;
+    $("nearNavDot").className = "dot " + (r.incoming && r.incoming.phase==="waiting" ? "warn" : "on");
+    if (!active) {
+      var list = r.interfaces || [], key = JSON.stringify(list);
+      if (lastNic !== key) {
+        lastNic = key;
+        $("nearNic").innerHTML = list.map(function(n) { return '<option value="' + esc(n.ip) + '">' + esc(n.label) + '</option>'; }).join("");
+      }
+      $("nearTip").textContent = list.length ? "请在双方电脑上选择同一局域网的网卡并开启互传。" : "未发现可用的局域网 IPv4 网卡。请检查连接后刷新。";
+    } else {
+      $("nearTip").textContent = r.notice || (r.peers.length ? "发现 " + r.peers.length + " 台同网段设备，请核对连接码。" : "正在等待同网段的同学，也可以直接输入连接码。");
+    }
+    myCode=r.code || "";
+    $("nearCode").textContent=myCode;
+    $("nearFolder").textContent=active ? "保存到 " + r.folder : "保存在桌面的 LabBoost_收件箱。";
+    var peers=r.peers || [], stamp=JSON.stringify(peers);
+    if (peersKey!==stamp) {
+      peersKey=stamp;
+      $("nearPeers").innerHTML=peers.map(function(code) {
+        return '<button class="btn small" data-code="' + esc(code) + '">' + esc(code.split("/")[0]) + " · " + esc(code.slice(-6)) + '</button>';
+      }).join("");
+    }
+    job($("nearIncoming"),r.incoming,true);
+    job($("nearOutgoing"),r.outgoing,false);
+    controls();
+  }
+  function refresh() {
+    if (refreshing || changing) return;
+    refreshing=true;
+    api("/api/nearby").then(function (r) { if(!r.ok) throw new Error(r.message); render(r); })
+      .catch(failed).then(function () { refreshing=false; });
+  }
+  function selection() {
+    var size=files.reduce(function (n,f) { return n+f.size; },0);
+    $("nearSelection").textContent=files.length ? files.length + " 个文件 · " + fmtSize(size) + " · " + files.map(function(f){return f.name;}).join("、") : "还没选择文件";
+    controls();
+  }
+  function select(items) {
+    if (sending) return;
+    files=Array.prototype.slice.call(items);
+    if (files.length>64) { files=[]; info("warn","请分批发送，每批最多 64 个文件。"); }
+    selection();
+  }
+  $("nearPeers").onclick=function(e) {
+    var code=e.target.getAttribute("data-code");
+    if (code) { $("nearTarget").value=code; controls(); }
+  };
+  $("nearFiles").onchange=function () { select(this.files); this.value=""; };
+  $("nearDrop").onkeydown=function(e) { if(e.key==="Enter" || e.key===" ") { e.preventDefault(); $("nearFiles").click(); } };
+  $("nearDrop").ondragover=function (e) { e.preventDefault(); };
+  $("nearDrop").ondrop=function (e) { e.preventDefault(); select(e.dataTransfer.files); };
+  $("nearTarget").oninput=controls;
+  $("nearClear").onclick=function(){ select([]); };
+  $("nearRefresh").onclick=refresh;
+  $("nearStart").onclick=function(){
+    confirmDialog("开启同学互传","在所选网卡上发布本机 IP 和本次连接码，并接收文件请求。只在可信局域网使用，离开前请停止互传。","开启互传",false)
+      .then(function(ok){ if(ok) action("start"); });
+  };
+  $("nearStop").onclick=function(){ confirmDialog("停止互传","正在传输的文件会中断，已校验的文件仍保留。","停止",true).then(function(ok){if(ok)action("stop");}); };
+  $("copyNear").onclick=function(){
+    function manual(){ var range=document.createRange(); range.selectNodeContents($("nearCode")); var s=window.getSelection();s.removeAllRanges();s.addRange(range);toast("warn","连接码已选中，请手动复制"); }
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(myCode).then(function(){ toast("ok","已复制连接码"); },manual);
+    else manual();
+  };
+  $("nearSend").onclick=function(){
+    var target=$("nearTarget").value.trim(), batch=files.slice();
+    if (!/^[0-9.]+\/[0-9a-f]{20}$/i.test(target)) { info("warn","请粘贴完整的对方连接码"); return; }
+    confirmDialog("核对收件人","请对照同学屏幕上的完整连接码，防止发错设备。\n\n"+target+"\n\n"+$("nearSelection").textContent,"一致，发送",false).then(function(ok){
+      if (!ok || sending) return;
+      var head="LB54\n"+batch.length+"\n";
+      batch.forEach(function(f){ head+=f.size+"\n"+encodeURIComponent(f.name)+"\n"; });
+      sending=true; controls(); hideResult("nearStatus");
+      return api("/api/nearby/send",{method:"POST",headers:{"X-LabBoost-Peer":target},body:new Blob([head].concat(batch)),timeoutMs:0}).then(function(r){
+        if(!r.ok)throw new Error(r.message);
+        files=[]; selection(); toast("ok","对方已接收并校验文件");
+      });
+    }).catch(failed).then(function(){sending=false;controls();refresh();});
+  };
+  $("nearShortcut").onclick=function(){ gotoPage("nearby"); };
+  pageLoaders.nearby=refresh;
+  window.labPeerResync=function(){ if (!active) refresh(); };
+  setInterval(function(){ if(active) refresh(); },1800);
+  cmdCommands.push({label:"同学互传 · 局域网发文件",hint:"导航",run:function(){gotoPage("nearby");}});
+});
+safeInit("清理中心",function(){
+  var items=[], enabled=false, scanning=false, watch="";
+  window.labCleanProgress=function(task){
+    if(!watch || !task || !Array.isArray(task.queue))return;
+    var entry=task.queue.filter(function(q){return q.id===watch;})[0];
+    if(!entry || ["done","failed","cancelled"].indexOf(entry.state)<0)return;
+    watch="";
+    scan(false,entry.state);
+  };
+  function current(){
+    var list=[];
+    eachNode($("cleanList"),"input:checked",function(el){ list.push(items[Number(el.value)]); });
+    return list;
+  }
+  function sync(){
+    var count=current().length;
+    $("cleanRun").disabled=scanning || !!watch || !enabled || count<1 || count>64;
+    $("cleanRun").textContent="卸载所选（"+count+"）";
+    $("cleanScan").disabled=scanning; $("cleanDeep").disabled=scanning || !!watch;
+    $("cleanPick").disabled=scanning || !enabled || !items.some(function(i){return i.eligible;});
+  }
+  $("cleanList").onchange=sync;
+  $("cleanPick").onclick=function(){
+    var pick=!current().length, count=0;
+    eachNode($("cleanList"),"input:not(:disabled)",function(el){el.checked=pick && ++count<=64;});
+    sync();
+  };
+  $("controlApps").onclick=function(){
+    confirmDialog("系统卸载","将打开 Windows 程序和功能。360 安全卫士等保护软件请按厂商提示处理。","打开",false)
+      .then(function(yes){if(yes)return postAction({action:"openUninstall",confirm:true}).then(function(r){reportResult("cleanResult",r);});})
+      .catch(function(e){reportError("cleanResult",e);});
+  };
+  $("cleanScan").onclick=function(){scan(false);};
+  $("cleanDeep").onclick=function(){scan(true);};
+  function scan(auto,completed){
+    scanning=true; items=[]; enabled=false; sync();
+    hideResult("cleanResult");
+    $("cleanList").textContent="正在检查 Windows 卸载登记项…";
+    api("/api/cleanup/preview",{timeoutMs:20000}).then(function(r){
+      if(!r.ok || !Array.isArray(r.items))throw new Error(r.message || "无法获取清理清单");
+      items=r.items;
+      var count=items.filter(function(it){return it.eligible;}).length;
+      $("cleanSummary").textContent="匹配 " + count + " 项可尝试卸载，另有 " + (items.length-count) + " 条仅供核对的线索。";
+      if(completed)showResult("cleanResult",completed==="done"?"ok":"warn","任务"+taskStateLabel(completed)+"，已重新检查。逐项结果见右下角任务日志。");
+      enabled=r.canRemove===true;
+      $("cleanList").innerHTML=items.map(function(it,i){
+        return '<label class="clean-row"><input type="checkbox" value="'+i+'"'+(it.eligible && enabled?'':' disabled')+'><span><b>'+esc(it.name)+
+          '</b><small>'+esc(it.publisher || "未知厂商")+' · '+esc(it.reason)+'</small></span></label>';
+      }).join("") || emptyState("没有发现符合规则的卸载项。");
+      if (!enabled) showResult("cleanResult","warn","当前只允许检查。自动卸载需要管理员权限，并且不能处于安全模式。");
+    }).catch(function(e){ $("cleanList").textContent="检查未完成"; reportError("cleanResult",e); })
+    .then(function(){
+      scanning=false; sync();
+      if(auto && enabled && !$("cleanPick").disabled) { $("cleanPick").click(); $("cleanRun").click(); }
+      else if(auto && enabled)showResult("cleanResult","ok","未发现可自动卸载的项目，未执行删除。");
+    });
+  }
+  $("cleanRun").onclick=function(){
+    var chosen=current();
+    confirmDialog("确认卸载所选软件",chosen.map(function(x){return x.name;}).join("、")+
+      "\n\n备份通过后静默卸载，移除已核实失效的关联启动项和空安装目录并复查。请先保存浏览器及个人数据。不能自动恢复程序或应用数据。","确认并入队",true).then(function(yes){
+      if(!yes)return;
+      scanning=true; sync();
+      return postAction({action:"removeSelected",ids:chosen.map(function(x){return x.id;}),confirm:true}).then(function(r){
+        if(!r.ok)throw new Error(r.message);
+        watch=r.data && r.data.ids && r.data.ids[0] || "";
+        showResult("cleanResult","ok","已入队，完成后自动复查。请在任务日志查看明细。");
+        $("cleanList").textContent=""; items=[]; loadStatus();
+      });
+    }).catch(function(e){reportError("cleanResult",e);}).then(function(){ scanning=false; sync(); });
+  };
+  $("goClean").onclick=function(){gotoPage("cleanup");};
+  $("goLeave").onclick=function(){gotoPage("leave");};
+  cmdCommands.push({label:"清理中心 · 检查捆绑软件",hint:"导航",run:function(){gotoPage("cleanup");}});
+  sync();
 });
 
 /* 核心本地交互绑定完成后立即隐藏静态启动提示，再异步拉取数据 */

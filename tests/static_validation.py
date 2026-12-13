@@ -26,7 +26,7 @@ required = [
     "app/modules/NetworkOpt.ps1", "app/modules/SoftwareInstaller.ps1", "app/modules/Diagnostics.ps1",
     "app/modules/SystemOpt.ps1", "app/modules/ComfortOpt.ps1", "app/modules/LabToolkit.ps1",
     "app/modules/BloatwarePurge.ps1", "app/modules/DevProfiles.ps1", "app/modules/SystemRepair.ps1",
-    "app/modules/SafeOptimize.ps1", "app/modules/WebUI.ps1",
+    "app/modules/SafeOptimize.ps1", "app/modules/Nearby.ps1", "app/modules/WebUI.ps1",
     "tests/Test-LabBoostStatic.ps1", "tests/static_validation.py", "tests/Test-LabBoostUnit.ps1",
 ]
 if not opts.portable:
@@ -36,7 +36,7 @@ missing = [x for x in required if not (root / x).is_file()]
 if missing:
     raise SystemExit("缺少必需文件：" + "、".join(missing))
 config = json.loads((root / "app/config.json").read_text(encoding="utf-8"))
-assert config["meta"]["version"] == "5.3.0"
+assert config["meta"]["version"] == "5.4.0"
 assert config["settings"]["allowAutoPurgeMedium"] is False
 assert config["settings"]["enablePrefetchPipeline"] is False
 for path in root.rglob("*.ps1"):
@@ -105,13 +105,13 @@ import re as _re
 assert not _re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", all_ps), "脚本仍含 Emoji"
 assert "strongProtectedPatterns" in config["bloatwareRules"]
 bat = (root/"启动-LabBoost.bat").read_bytes().decode("utf-8")
-assert "title LabBoost v5.3.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
+assert "title LabBoost v5.4.0" in bat and "WindowsPowerShell" in bat and "where pwsh" not in bat
 assert "1223" in bat and "--confirm-high-risk" in bat and "--safe-optimize" in bat
 assert bat.count('"-SelfDestruct"') == 1 and "%LABBOOST_ELEVATION_TOKEN%" not in bat.split(":check_admin")[0] and "labboost_args_" in bat
 changelog = (root/"docs/CHANGELOG.md").read_text(encoding="utf-8")
-assert "## 5.3.0" in changelog and "## 5.2.2" in changelog and "## 5.2.1" in changelog and "## 5.2.0" in changelog and "## 5.1.0" in changelog and "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
+assert "## 5.4.0" in changelog and "## 5.3.0" in changelog and "## 5.2.2" in changelog and "## 5.2.1" in changelog and "## 5.2.0" in changelog and "## 5.1.0" in changelog and "## 5.0.0" in changelog and "## 4.4.0" in changelog and "## 4.3.1" in changelog and "## 4.3.0" in changelog and "## 4.2.0" in changelog
 readme = (root/"README.md").read_text(encoding="utf-8")
-assert "v5.3.0" in readme and "v5.2.2" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
+assert "v5.4.0" in readme and "v5.3.0" in readme and "v5.2.2" in readme and "不编造哈希" in readme and "AllowContinueWithoutBackup" in readme
 # v4.4.0 断言
 assert "CoursePreset" in main and "Invoke-LabCoursePreset" in dev and "coursePresets" in config
 assert "Invoke-LabHomeworkPackager" in toolkit and "[[WARN]" not in toolkit

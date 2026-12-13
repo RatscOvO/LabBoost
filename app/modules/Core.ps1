@@ -346,7 +346,7 @@ function Show-LabBanner {
     $frameWidth = $script:LabBoxInnerWidth + 2
     Write-LabColorText -Text ("  ┌" + ("─" * $frameWidth) + "┐") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
     Write-LabBoxLine -Text "LabBoost v$Version | $osName ($osBuild) | $adminText | 缓存 $cacheCount 个" -AnsiColor $script:LabAnsiSoftWhite -FallbackColor "White"
-    Write-LabBoxLine -Text "机房可靠性 / 系统修复 / 安全优化（首次使用建议先 -DryRun）" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray"
+    Write-LabBoxLine -Text "[W] 图形控制台与同学互传    [2] 只读体检    [0] 退出" -AnsiColor $script:LabAnsiColdGray -FallbackColor "Gray"
     Write-LabColorText -Text ("  └" + ("─" * $frameWidth) + "┘") -AnsiColor $script:LabAnsiBorder -FallbackColor "DarkGray"
 }
 
@@ -1096,7 +1096,7 @@ function Get-LabDownloadSourceRanking {
         })
         $index++
     }
-    if ($items.Count -le 1) { return @($items) }
+    if ($items.Count -le 1) { return $items.ToArray() }
     $proxyUrl = ""
     $useProxy = $false
     if ($Proxy -and $Proxy.Enabled -and $Proxy.Url) { $proxyUrl = [string]$Proxy.Url; $useProxy = $true }
@@ -1129,12 +1129,12 @@ function Get-LabDownloadSourceRanking {
                     }
                 } catch {}
             }
-            if ($code -gt 0 -and $code -notin @(405, 501)) { break }
+            if ($code -notin @(405, 501)) { break }
             if ($method -eq "RANGE") { break }
         }
         $sw.Stop()
-        # 403/404 说明主机可达（下载阶段会快失败切源）；429/5xx 视为当前不可用降权。
-        if (($code -ge 200 -and $code -lt 400) -or $code -in @(403, 404)) { $reachable = $true }
+        # 403/404 不应排在真正可下载的来源前。仍保留为后备候选。
+        if ($code -ge 200 -and $code -lt 400) { $reachable = $true }
         return [PSCustomObject]@{
             Url = $Url; Reachable = $reachable; StatusCode = $code
             LatencyMs = if ($reachable) { [int]$sw.ElapsedMilliseconds } else { 9999 }
@@ -1496,14 +1496,6 @@ function Invoke-LabDownload {
         Write-LabLog "已启用强制刷新缓存，重新下载 [$DisplayName]" "INFO"
     }
 
-    if ($uniqueUrls.Count -eq 0) {
-        $msg = "没有可用下载地址，且本地缓存不存在或校验失败"
-        $script:LabStats.LastDownloadErrors[$DisplayName] = $msg
-        Write-LabLog "下载失败 [$DisplayName]：$msg" "ERROR"
-        Update-LabDownloadState -Fields @{ state = "failed"; verified = $false; message = $msg }
-        return $false
-    }
-
     $parentDir = Split-Path $OutFile -Parent
     if (-not (Test-Path $parentDir)) {
         New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
@@ -1531,6 +1523,28 @@ function Invoke-LabDownload {
         }
     } catch {
         Write-LabLog "迁移旧 .downloading 残片失败，将按现有 .part 继续：$($_.Exception.Message)" "WARN"
+    }
+
+    # 崩溃或断电可能只差最终改名。仅有精确内容哈希时才允许离线验收完整残片。
+    if (-not $forceRefresh -and $ExpectedSha256 -match '\A[0-9a-f]{64}\z' -and
+        (Test-Path -LiteralPath $tempFile -PathType Leaf) -and -not (Test-Path -LiteralPath "$tempFile.aria2") -and
+        -not (Test-LabReparsePoint $tempFile) -and (Get-Item -LiteralPath $tempFile).Length -ge $MinSizeBytes) {
+        $check = Get-LabFileVerification -FilePath $tempFile -MinSizeBytes $MinSizeBytes -ExpectedSha256 $ExpectedSha256 -ComputeHash -RequireValidSignature:$RequireValidSignature -ExpectedPublisherPatterns $ExpectedPublisherPatterns
+        if ($check.Valid -and $check.Sha256 -eq $ExpectedSha256) {
+            Move-Item -LiteralPath $tempFile -Destination $OutFile -ErrorAction Stop
+            $script:LabStats.CacheHits++
+            $script:LabStats.LastDownloadErrors[$DisplayName] = ""
+            Update-LabDownloadState -Fields @{state="done";source="cache";resume=$true;verified=$true;bytes=$check.SizeBytes;message="已校验并恢复完整下载"}
+            Write-LabLog "已恢复完整下载 [$DisplayName]，跳过联网" "OK"
+            return $true
+        }
+    }
+    if ($uniqueUrls.Count -eq 0) {
+        $msg = "没有可用下载地址，且本地缓存不存在或校验失败"
+        $script:LabStats.LastDownloadErrors[$DisplayName] = $msg
+        Write-LabLog "下载失败 [$DisplayName]：$msg" "ERROR"
+        Update-LabDownloadState -Fields @{ state = "failed"; verified = $false; message = $msg }
+        return $false
     }
 
     $proxy = Get-LabEffectiveDownloadProxy

@@ -12,13 +12,13 @@ $required = @(
     "app\LabBoost.ps1", "app\config.json", "app\web\index.html",
     "app\modules\Core.ps1", "app\modules\Reliability.ps1", "app\modules\MirrorDetect.ps1", "app\modules\NetworkOpt.ps1",
     "app\modules\SoftwareInstaller.ps1", "app\modules\Diagnostics.ps1", "app\modules\SystemOpt.ps1", "app\modules\ComfortOpt.ps1",
-    "app\modules\LabToolkit.ps1", "app\modules\BloatwarePurge.ps1", "app\modules\DevProfiles.ps1", "app\modules\SystemRepair.ps1", "app\modules\SafeOptimize.ps1", "app\modules\WebUI.ps1",
+    "app\modules\LabToolkit.ps1", "app\modules\BloatwarePurge.ps1", "app\modules\DevProfiles.ps1", "app\modules\SystemRepair.ps1", "app\modules\SafeOptimize.ps1", "app\modules\Nearby.ps1", "app\modules\WebUI.ps1",
     "tests\Test-LabBoostStatic.ps1", "tests\static_validation.py", "tests\Test-LabBoostUnit.ps1"
 )
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $RootDir $_) -PathType Leaf) })
 if ($missing.Count -gt 0) { throw "缺少必需文件：$($missing -join '、')" }
 $config = Get-Content -LiteralPath (Join-Path $RootDir "app\config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($config.meta.version -ne "5.3.0") { throw "config.json 版本不是 5.3.0（实际：$($config.meta.version)）" }
+if ($config.meta.version -ne "5.4.0") { throw "config.json 版本不是 5.4.0（实际：$($config.meta.version)）" }
 $parseErrors = [System.Collections.Generic.List[string]]::new()
 foreach ($file in @(Get-ChildItem -LiteralPath $RootDir -Recurse -Filter "*.ps1" -File)) {
     $tokens = $null; $errors = $null

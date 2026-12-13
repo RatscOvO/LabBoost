@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 }
 $mainPath = Join-Path $RootDir "app\LabBoost.ps1"
 $configPath = Join-Path $RootDir "app\config.json"
-$modules = @("Core.ps1","Reliability.ps1","MirrorDetect.ps1","NetworkOpt.ps1","SoftwareInstaller.ps1","Diagnostics.ps1","SystemOpt.ps1","ComfortOpt.ps1","LabToolkit.ps1","BloatwarePurge.ps1","DevProfiles.ps1","SystemRepair.ps1","SafeOptimize.ps1","WebUI.ps1")
+$modules = @("Core.ps1","Reliability.ps1","MirrorDetect.ps1","NetworkOpt.ps1","SoftwareInstaller.ps1","Diagnostics.ps1","SystemOpt.ps1","ComfortOpt.ps1","LabToolkit.ps1","BloatwarePurge.ps1","DevProfiles.ps1","SystemRepair.ps1","SafeOptimize.ps1","Nearby.ps1","WebUI.ps1")
 foreach ($required in @($mainPath, $configPath) + @($modules | ForEach-Object { Join-Path (Join-Path $RootDir "app\modules") $_ })) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "缺少必需文件：$required" }
 }

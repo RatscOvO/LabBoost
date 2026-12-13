@@ -1,4 +1,4 @@
-﻿# LabBoost v5.3.0 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
+﻿# LabBoost v5.4.0 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
 # -DryRun 只检查（与任何写模式组合直接拒绝）；-Auto 打印破坏清单并确认（-Yes 只跳过该确认）；
 # MEDIUM 需 -IncludeMedium，高风险修复需 -ConfirmHighRisk，环境清理需有选中目标或 -EnvironmentClean。
 # 退出码：0 成功；2 部分失败/残留/只检查发现问题；1 致命错误。
@@ -16,7 +16,7 @@ param(
     [string]$ExportConfig="",[string]$ImportConfig="",[string]$RestoreBackup="",[string]$RestoreActivationBackup="",
     [switch]$RestoreRegistry,[switch]$AllowContinueWithoutBackup,[switch]$IncludeSystemTemp,[switch]$Cli,[switch]$WebUI,
     [ValidateSet("","cpp","java","python","web","algo")][string]$CoursePreset="",
-    [string]$StoreApp="",[switch]$OpenPcl,
+    [string]$RemovalKeys="",[string]$StoreApp="",[switch]$OpenPcl,
     [ValidateSet("","glass","night","lite","restore","clean")][string]$DesktopPlan=""
 )
 $ErrorActionPreference="Continue"
@@ -40,6 +40,7 @@ try{
 . (Join-Path $ModulesDir "DevProfiles.ps1")
 . (Join-Path $ModulesDir "SystemRepair.ps1")
 . (Join-Path $ModulesDir "SafeOptimize.ps1")
+. (Join-Path $ModulesDir "Nearby.ps1")
 . (Join-Path $ModulesDir "WebUI.ps1")
 }catch{Write-Host "  [X] 模块加载失败：$($_.Exception.Message)" -ForegroundColor Red;exit 1}
 # === LABBOOST_MODULES_LOAD_END ===
@@ -205,7 +206,8 @@ function Show-InteractiveMenu{
 while($true){
 Show-LabBanner -Version $Config.meta.version -IsAdmin $IsAdmin -CacheDir $CacheDir
 Write-Host ""
-Write-LabSectionBox -Title "核心工作流" -Lines @("[1] 全自动武装（确认后执行）   [G] 幽灵模式（完成后自毁）","[2] 机房只读体检               [T] 失败项重试")
+Write-LabSectionBox -Title "常用入口" -Lines @("[W] 打开控制台 · 同学互传、应用与桌面","[P] 只检查捆绑软件，不执行卸载")
+Write-LabSectionBox -Title "部署与体检" -Lines @("[1] 全自动武装（确认后执行）   [G] 幽灵模式（完成后自毁）","[2] 机房只读体检               [T] 失败项重试")
 Write-LabSectionBox -Title "清理与修复" -Lines @("[C] 流氓软件清理               [R] 系统修复中心","[Z] 安全优化中心               [9] 还原网络")
 Write-LabSectionBox -Title "软件与开发" -Lines @("[4] 软件与运行库               [D] 开发环境配置","[3] 网络与镜像优化             [7] 离线缓存下载","[5] 系统 / 舒适度优化")
 Write-LabSectionBox -Title "实用工具" -Lines @("[6] 应急工具箱                 [8] 下机清痕迹","[0] 退出")
@@ -213,6 +215,8 @@ Write-Host "   提示: 首次使用建议先 -DryRun 只检查 | 报告输出目
 $choice=Read-Host "   请输入选项"
 if([string]::IsNullOrWhiteSpace($choice)){continue}
 switch($choice.Trim().ToUpperInvariant()){
+"W"{[void](Start-LabWebUI -Config $Config -RootDir $RootDir -PackageRoot $PackageRoot -CacheDir $CacheDir -IsAdmin $IsAdmin -MainScriptPath $PSCommandPath)}
+"P"{$list=@(Get-LabRemovalPreview -Config $Config); if($list.Count){$list|ForEach-Object{[PSCustomObject]$_}|Format-Table name,publisher,reason -AutoSize -Wrap|Out-Host}else{Write-Host "未发现匹配项"};Read-Host "   按 Enter 返回"|Out-Null}
 "1"{if(Confirm-FullPipeline){Invoke-FullPipeline};Read-Host "   按 Enter 返回"|Out-Null}
 "G"{if((Confirm-LabSelfDestruct -RootDir $PackageRoot -KeepLog $script:LabKeepGhostLog) -and (Confirm-FullPipeline)){Invoke-FullPipeline;$code=Get-LabExitCode;[void](Invoke-LabSelfDestruct -RootDir $PackageRoot -KeepLog $script:LabKeepGhostLog);exit $code}}
 "C"{Reset-LabRunStats;if(Test-LabBackupGate -ActionName "流氓清理"){[void](Invoke-BloatwarePurge -Config $Config)};Show-LabSummary}
@@ -241,12 +245,13 @@ if($Cli -and $majorModes -gt 0){Write-Host "  [X] -Cli 不能与主模式同时�
 if($DryRun -and ($stringModes -gt 0 -or $RestoreRegistry -or $IncludeMedium -or $ConfirmHighRisk -or $EnvironmentClean -or $RefreshCache -or $AllowContinueWithoutBackup -or $IncludeSystemTemp)){
 Write-Host "  [X] -DryRun 只检查，不能与导出/导入/恢复/MEDIUM/高风险/环境清理/刷新缓存组合。" -ForegroundColor Red;exit 1
 }
+if($PSBoundParameters.ContainsKey("RemovalKeys") -and ($DesktopPlan -ne "clean" -or $RemovalKeys -cnotmatch '\A[A-F0-9]{32}(?:_[A-F0-9]{32}){0,63}\z')){throw "无效的清理选择"}
 if($OpenPcl -and $StoreApp -ne "pcl"){Write-Host "启动选项仅限 PCL2";exit 1}
 if($StoreApp -or $DesktopPlan){
     if(-not $Yes){Write-Host "请从 Web 确认，或明确指定 -Yes";exit 1}
     try{
         if($StoreApp){Invoke-LabAppInstall -Id $StoreApp -CacheDir $CacheDir -Launch:$OpenPcl}
-        elseif($DesktopPlan -eq "clean"){Invoke-LabQuickRemoval -Config $Config -RootDir $RootDir}
+        elseif($DesktopPlan -eq "clean"){Invoke-LabQuickRemoval -Config $Config -RootDir $RootDir -RemovalKeys $RemovalKeys}
         else{Set-LabDesktopStyle -Style $DesktopPlan}
         exit 0
     }catch{Write-LabLog $_.Exception.Message "ERROR";exit 2}

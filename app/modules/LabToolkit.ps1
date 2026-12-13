@@ -726,7 +726,7 @@ function Get-LabSelfDestructManifest {
             "app\modules\DevProfiles.ps1",
             "app\modules\SystemRepair.ps1",
             "app\modules\SafeOptimize.ps1",
-            "app\modules\WebUI.ps1",
+            "app\modules\Nearby.ps1", "app\modules\WebUI.ps1",
             "tests\Test-LabBoostStatic.ps1",
             "tests\static_validation.py",
             "tests\Test-LabBoostUnit.ps1"
@@ -1850,7 +1850,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "5.3.0",
+        [string]$Version = "5.4.0",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )
@@ -1870,7 +1870,7 @@ function Export-LabLitePackage {
         "Core.ps1", "MirrorDetect.ps1", "NetworkOpt.ps1", "SoftwareInstaller.ps1",
         "Diagnostics.ps1", "SystemOpt.ps1", "ComfortOpt.ps1", "LabToolkit.ps1",
         "BloatwarePurge.ps1", "DevProfiles.ps1", "Reliability.ps1", "SystemRepair.ps1",
-        "SafeOptimize.ps1", "WebUI.ps1"
+        "SafeOptimize.ps1", "Nearby.ps1", "WebUI.ps1"
     )
 
     # 确定导出目标目录（未指定时：优先自动探测可移动 U 盘，否则默认导出至桌面）

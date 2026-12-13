@@ -1,4 +1,4 @@
-﻿# LabBoost v5.3.0 本地 Web 控制台后端
+﻿# LabBoost v5.4.0 本地 Web 控制台后端
 # 安全边界：HttpListener 仅绑定 127.0.0.1 随机高端口；每次启动生成高熵 Token，
 # 所有 /api/* 必须带 X-LabBoost-Token（或 ?token= 仅用于浏览器下载链接）；
 # 写操作仅 POST。局域网秒传是独立 TcpListener（用户显式启动，独立 Token + LabDrop 隔离）。
@@ -285,7 +285,7 @@ function Get-LabWebMetrics {
     $logTail = @(Get-LabPlainTextTail -Path ([string]$script:LabLogFile) -TailLines 60)
     return @{
         ok = $true
-        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.3.0" }
+        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.4.0" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
         memoryPercent = $memPct
@@ -299,6 +299,7 @@ function Get-LabWebMetrics {
         armPlan = @(Get-LabArmPlanSummary -Config $Config)
         comparison = $comparison
         logTail = $logTail
+        nearbyActive = ($null -ne $script:LabPeer)
         task = (Get-LabWebTaskStatus -RootDir $RootDir)
     }
 }
@@ -1031,7 +1032,7 @@ function Start-LabQueuedTasks {
             $hasActive = (@($queue.tasks | Where-Object { $_.state -in @("pending", "running") }).Count -gt 0)
         }
         $fresh = $false
-        if ($runnerAlive -and $Kind -in @("storeInstall","desktopPlan")) {
+        if ($runnerAlive -and $Kind -in @("storeInstall","desktopPlan","removeSelected")) {
             foreach ($newTask in $taskList) {
                 if (@($queue.tasks | Where-Object { $_.state -in @("pending","running") -and $_.label -eq $newTask.label }).Count) {
                     throw "队列中已有 $($newTask.label)，本次未重复提交"
@@ -2157,9 +2158,19 @@ function New-LabQuickTasks {
 function Invoke-LabWebAction {
     param($Body, $Config, [string]$RootDir, [string]$PackageRoot, [string]$CacheDir, [bool]$IsAdmin, [string]$MainScriptPath = "")
     $action = [string]$Body.action
-    if ($action -in @("storeInstall","desktopPlan")) {
+    if ($action -eq "openUninstall") {
+        if ($Body.confirm -isnot [bool] -or -not $Body.confirm) { throw "需要确认" }
+        Start-Process -FilePath (Join-Path $env:SystemRoot "System32\control.exe") -ArgumentList "appwiz.cpl" -ErrorAction Stop
+        return @{ok=$true; implemented=$true; message="已请求打开 Windows 程序和功能"}
+    }
+    if ($action -in @("storeInstall","desktopPlan","removeSelected")) {
         try {
-            $tasks = @(New-LabQuickTasks -Body $Body -HasWinGet ([bool](Get-LabWinGetPath)))
+            if ($action -eq "removeSelected") {
+                if (-not $IsAdmin -or $script:LabSafeMode) { throw "当前权限或安全模式不允许自动卸载" }
+                $tasks = @(New-LabRemovalTask $Body)
+            } else {
+                $tasks = @(New-LabQuickTasks -Body $Body -HasWinGet ([bool](Get-LabWinGetPath)))
+            }
             if ($action -eq "desktopPlan" -and $Body.clean -and (-not $IsAdmin -or $script:LabSafeMode)) { throw "自动清理需管理员并退出安全模式，请取消勾选" }
             $mainScript = if ($MainScriptPath) { $MainScriptPath } else { Join-Path $RootDir "LabBoost.ps1" }
             if (-not (Test-Path -LiteralPath $mainScript -PathType Leaf)) { throw "找不到主脚本" }
@@ -2405,7 +2416,7 @@ function Start-LabWebUI {
         return $false
     }
     $script:LabWebState = @{ Port = $port; Token = $token; Url = "${prefix}?token=$token" }
-    $verText = if ($Config -and $Config.meta -and $Config.meta.version) { [string]$Config.meta.version } else { "5.3.0" }
+    $verText = if ($Config -and $Config.meta -and $Config.meta.version) { [string]$Config.meta.version } else { "5.4.0" }
     Write-Host ""
     Write-Host "  LabBoost v$verText 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
     Write-Host "  地址: $($script:LabWebState.Url)" -ForegroundColor Cyan
@@ -2458,6 +2469,26 @@ function Start-LabWebUI {
                     "/api/backups" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
                         Send-LabWebJson $context 200 (Get-LabWebBackups -RootDir $RootDir)
+                    }
+                    "/api/cleanup/preview" {
+                        if ($method -ne "GET") { Send-LabWebJson $context 405 @{ok=$false;message="仅 GET"}; break }
+                        Send-LabWebJson $context 200 @{ok=$true; items=(@(Get-LabRemovalPreview -Config $Config)+@(Get-LabBundleClues)); canRemove=($IsAdmin -and -not $script:LabSafeMode)}
+                    }
+                    "/api/nearby" {
+                        if ($method -eq "GET") { Send-LabWebJson $context 200 (Get-LabPeerStatus) }
+                        elseif ($method -eq "POST" -and $context.Request.Headers["X-LabBoost-Token"]) {
+                            $raw = Read-LabWebBody -Context $context -MaxBytes 4096
+                            $command = [Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
+                            Send-LabWebJson $context 200 (Invoke-LabPeerControl $command)
+                        } else { Send-LabWebJson $context 405 @{ok=$false;message="请使用本机控制台"} }
+                    }
+                    "/api/nearby/send" {
+                        if ($method -ne "POST" -or -not $context.Request.Headers["X-LabBoost-Token"]) {
+                            Send-LabWebJson $context 405 @{ok=$false;message="仅允许本机提交文件"}; break
+                        }
+                        if (-not $script:LabPeer) { Send-LabWebJson $context 409 @{ ok=$false;message="请先开启同学互传" }; break }
+                        # 请求的流与响应交给发送线程，主循环可继续处理进度、接收及停止。
+                        $script:LabPeer.Send($context,[string]$context.Request.Headers["X-LabBoost-Peer"])
                     }
                     "/api/lan" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
@@ -2556,6 +2587,7 @@ function Start-LabWebUI {
             }
         }
     } finally {
+        try { if ($script:LabPeer) { $script:LabPeer.Dispose(); $script:LabPeer=$null } } catch {}
         try { Stop-LabWebMetricsCache } catch {}
         try { [void](Stop-LabLanDrop) } catch {}
         try { $listener.Stop() } catch {}
