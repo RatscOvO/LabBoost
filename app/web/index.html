@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LabBoost v5.2.2 本地控制台</title>
+<title>LabBoost v5.3.0 本地控制台</title>
 <style>
 :root{
   --blue:#2563EB; --blue-dark:#1D4ED8; --green:#10B981; --amber:#F59E0B; --red:#EF4444;
@@ -378,6 +378,28 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
 .upload-meta{color:var(--muted);font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums}
 @media (max-width:1020px){.scenario-grid{grid-template-columns:1fr}.net-grid{grid-template-columns:1fr}.sk-grid{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:560px){.hero{padding:19px}.hero-arm{margin-left:0;width:100%}.sk-row{grid-template-columns:56px 1fr}.sk-row .sk:last-child{display:none}}
+.quick-grid{margin-bottom:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.quick-grid .check-line{font-size:13px;margin:10px 0 12px}
+.quick-app{background:linear-gradient(125deg,rgba(20,184,166,.12),rgba(59,130,246,.08)),var(--card)}
+.quick-feature{display:flex;align-items:center;gap:12px;margin:20px 0}
+.quick-feature small,.app-tile small{color:var(--muted);font-size:12px;line-height:1.6}
+#advancedDashboard>summary{padding:15px;cursor:pointer;color:var(--ink);font-size:14px;background:var(--card);border-radius:16px;margin-bottom:14px}
+#storeGroups{margin:14px 0}
+#storeGrid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin:14px 0 90px}
+.app-tile{padding:14px;display:flex;align-items:center;gap:12px;cursor:pointer;min-width:0;border:1px solid var(--line);background:var(--card);border-radius:18px;transition:box-shadow .2s}
+.app-tile.chosen,.app-tile:focus-within{box-shadow:0 0 0 2px var(--blue)}
+.app-tile.unavailable{opacity:.66;cursor:default}
+.app-mark{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:15px;color:white;background:linear-gradient(130deg,#00b8aa,#1987e6);box-shadow:inset 0 1px 1px #ffffff80;font-weight:700}
+.app-tile[data-group="创作"] .app-mark{background:linear-gradient(140deg,#eb80ad,#9159db)}
+.app-tile[data-group="影音"] .app-mark{background:linear-gradient(140deg,#f69d44,#e45176)}
+.app-tile[data-group="探索"] .app-mark{background:linear-gradient(140deg,#6f91fc,#534fc8)}
+.app-tile[data-group="工具"] .app-mark{background:linear-gradient(140deg,#62aeeb,#2861cf)}
+.app-tile b{font-size:14px}
+.app-tile input{margin-left:auto;width:17px;height:17px;accent-color:var(--blue);flex:none}
+#taskDrawer{max-height:calc(100vh - 110px);overflow:auto}
+.modal{max-height:88vh;overflow:auto}
+@media(max-width:900px){.quick-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){.layout{grid-template-columns:minmax(0,1fr)}nav.side button{flex-shrink:0}}
 </style>
 </head>
 <body>
@@ -388,7 +410,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
     </div>
     <div>
       <h1>LabBoost 本地控制台</h1>
-      <div class="sub">机房电脑一键武装 · 课程部署 · 下机收尾 · 局域网秒传</div>
+      <div class="sub">应用安装 · 桌面优化 · 课程部署 · 下机收尾</div>
     </div>
     <div class="top-pills">
       <span class="pill"><span class="dot" id="pillAdminDot"></span><span id="pillAdmin">管理员：检测中</span></span>
@@ -410,6 +432,9 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
       <button type="button" data-page="dashboard" class="active">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
         仪表盘</button>
+      <button type="button" data-page="store">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg>
+        应用中心</button>
       <button type="button" data-page="courses">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
         课程商店</button>
@@ -453,6 +478,35 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
           </div>
         </div>
 
+        <div class="grid g-2 quick-grid">
+          <div class="card">
+            <h2>桌面与流畅度</h2>
+            <p class="desc">调整 Windows 主题、字体、动画和键盘响应，显示扩展名，缩短菜单等待，关闭后台游戏回录。</p>
+            <div class="btn-row">
+              <select id="deskStyle" class="theme-select" aria-label="桌面风格">
+                <option value="glass">晴空玻璃 · 浅色透明</option>
+                <option value="night">夜间柔光 · 深色透明</option>
+                <option value="lite">轻快模式 · 减少特效</option>
+              </select>
+              <button class="btn small" id="restoreStyle">还原桌面</button>
+            </div>
+            <label class="check-line"><input type="checkbox" id="cleanBundled">同时静默卸载已核实的捆绑软件</label>
+            <button class="btn primary" id="quickStyle">一键优化</button>
+            <div class="result-box" id="styleResult"></div>
+          </div>
+          <div class="card quick-app">
+            <h2>应用中心</h2>
+            <p class="desc">想玩点什么？从方块世界、音乐节奏到模拟经营，也可以装一套绘画、剪辑或开发工具。</p>
+            <div class="quick-feature">
+              <span class="app-mark" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 2 2 7v10l10 5 10-5V7zM2 7l10 5 10-5M12 12v10"/></svg></span>
+              <div><b>PCL2</b><br><small>Minecraft 启动器 · 龙腾猫跃</small></div>
+            </div>
+            <div class="btn-row"><button class="btn primary" id="openPcl">下载并启动 PCL2</button><button class="btn" id="seeApps">浏览全部应用</button></div>
+            <div class="result-box" id="pclResult"></div>
+          </div>
+        </div>
+        <details id="advancedDashboard">
+          <summary>高级工具 · 系统监控、网络、场景与日志</summary>
         <div class="grid g-dash">
           <div class="card span2">
             <h2>安全评分</h2>
@@ -549,6 +603,24 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
             <pre class="log" id="logTail">等待日志…</pre>
           </div>
         </div>
+        </details>
+      </section>
+
+      <section class="page" id="page-store">
+        <div class="card">
+          <h2>应用中心 <button class="btn small" style="margin-left:auto" id="storeRetry">刷新</button></h2>
+          <p id="storeHint" class="desc" role="status">正在读取应用目录…</p>
+          <div class="btn-row" id="storeGroups"></div>
+          <div class="field"><input type="text" id="storeSearch" aria-label="搜索应用" placeholder="搜应用名或用途，比如插画、游戏、视频"></div>
+          <div class="btn-row">
+            <button class="btn small" id="selectVisible">选中当前结果</button>
+            <button class="btn small" id="clearStore">清空选择</button>
+            <button class="btn primary" id="storeGo" disabled>安装所选（0）</button>
+            <button class="btn" id="storeAll" disabled>安装全部</button>
+          </div>
+          <div class="result-box" id="storeResult"></div>
+        </div>
+        <div id="storeGrid"></div>
       </section>
 
       <!-- ============ 2 课程商店 ============ -->
@@ -723,7 +795,7 @@ html[data-theme="night"] .env-badge{background:rgba(30,41,59,.55)}
     </main>
   </div>
 
-  <div class="foot">LabBoost v5.2.2 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
+  <div class="foot">LabBoost v5.3.0 · 本地控制台（仅本机 / 局域网访问）<br>页面零外部依赖：样式、脚本与二维码生成全部内嵌，断网也能打开。</div>
 </div>
 
 <!-- confirm modal -->
@@ -1290,6 +1362,7 @@ safeInit("一键武装按钮", function () {
     var btn = this;
     confirmDialog("确认一键机房武装", buildArmConfirmBody(), "开始武装", false).then(function (yes) {
       if (!yes) return;
+      $("advancedDashboard").open = true;
       hideResult("armResult");
       setBusy(btn, true, "武装入队中…");
       $("armProgress").classList.add("show");
@@ -2229,7 +2302,7 @@ function renderQueue(task) {
   eachNode(box, "[data-queue-cancel]", function (btn) {
     btn.addEventListener("click", function () {
       var raw = btn.getAttribute("data-queue-cancel");
-      var id = /^-?\d+$/.test(raw) ? Number(raw) : raw;
+      var id = raw;
       confirmDialog("取消排队任务", "将取消尚未执行的排队任务「" + (btn.getAttribute("data-queue-name") || raw) + "」。确定取消吗？",
         "取消任务", true).then(function (yes) {
         if (!yes) return;
@@ -2584,9 +2657,127 @@ safeInit("默认空状态与命令面板", function () {
   $("portBox").innerHTML = emptyState("尚未加载端口列表。");
   $("backupBox").innerHTML = emptyState("尚未加载备份列表。");
   cmdCommands.splice(2, 0,
-    { label: "网络链路 / 代理 / 镜像全家桶", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnNetworkRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
-    { label: "场景预设（极速课前 / 全栈开发 / 纯净清理）", hint: "仪表盘", run: function () { gotoPage("dashboard"); setTimeout(function () { $("btnScenariosRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+    { label: "网络链路 / 代理 / 镜像全家桶", hint: "仪表盘", run: function () { gotoPage("dashboard"); $("advancedDashboard").open = true; setTimeout(function () { $("btnNetworkRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
+    { label: "场景预设（极速课前 / 全栈开发 / 纯净清理）", hint: "仪表盘", run: function () { gotoPage("dashboard"); $("advancedDashboard").open = true; setTimeout(function () { $("btnScenariosRefresh").scrollIntoView({ behavior: "smooth" }); }, 60); } },
     { label: "开发环境就绪徽章", hint: "课程页", run: function () { gotoPage("courses"); } });
+});
+
+/* 应用中心与桌面方案，所有入队请求只发送一次。 */
+safeInit("应用中心", function () {
+  var apps = [], chosen = {}, group = "全部", winget = false, busy = false, fetching = false;
+  var buttons = ["storeAll","storeGo","openPcl","quickStyle","restoreStyle"];
+  function available(a) { return a.id === "pcl" || winget; }
+  function selected() { return apps.filter(function (a) { return chosen[a.id] && available(a); }); }
+  function visible() {
+    var q = $("storeSearch").value.trim().toLowerCase();
+    return apps.filter(function (a) {
+      return (group === "全部" || group === a.group) &&
+        (a.name + " " + a.group + " " + a.note).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  function update() {
+    var count = selected().length;
+    buttons.forEach(function (id) { $(id).disabled = busy; });
+    $("storeGo").textContent = "安装所选（" + count + "）";
+    $("storeGo").disabled = busy || !count || fetching;
+    $("storeAll").disabled = busy || !winget || !apps.length || fetching;
+    $("storeAll").textContent = "安装全部" + (apps.length ? " " + apps.length + " 款" : "");
+    $("storeRetry").disabled = fetching;
+  }
+  function draw() {
+    var groups = ["全部"];
+    apps.forEach(function (a) { if (groups.indexOf(a.group) < 0) groups.push(a.group); });
+    $("storeGroups").innerHTML = groups.map(function (g) {
+      return '<button class="btn small' + (group === g ? ' primary' : '') + '" aria-pressed="' + (g === group) + '">' + esc(g) + '</button>';
+    }).join("");
+    $("storeGrid").innerHTML = visible().map(function (a) {
+      var mark = a.name.slice(0,2).toUpperCase();
+      return '<label class="app-tile' + (chosen[a.id] ? ' chosen' : '') + (available(a) ? '' : ' unavailable') +
+        '" data-group="' + esc(a.group) + '"><span class="app-mark" aria-hidden="true">' + esc(mark) +
+        '</span><span><b>' + esc(a.name) + '</b><br><small>' + esc(a.note) +
+        '</small></span><input type="checkbox" value="' + esc(a.id) + '"' +
+        (chosen[a.id] ? ' checked' : '') + (available(a) ? '' : ' disabled') + '></label>';
+    }).join("") || '<div class="card">没有匹配的应用。</div>';
+    update();
+  }
+  function loadStore() {
+    if (fetching) return;
+    fetching = true;
+    update();
+    api("/api/store").then(function (r) {
+      if (!r.ok || !Array.isArray(r.apps)) throw new Error(r.message || "目录格式异常");
+      apps = r.apps;
+      winget = r.winget === true;
+      $("storeHint").textContent = winget
+        ? "跨分类勾选，一次确认后自动逐个安装。全部安装包含大型游戏和创作软件，请预留磁盘空间与流量。"
+        : "未检测到 WinGet。请安装或更新微软“应用安装程序”后刷新。PCL2 仍可安装。";
+      if (!winget) chosen = { pcl: !!chosen.pcl };
+      draw();
+    }).catch(function (e) {
+      $("storeHint").textContent = "无法读取应用目录，请刷新重试。" + e.message;
+    }).then(function () { fetching = false; update(); });
+  }
+  function submit(payload, title, content, result, accept, danger) {
+    if (busy) return;
+    busy = true;
+    update();
+    confirmDialog(title, content, accept, danger).then(function (yes) {
+      if (!yes) return;
+      payload.confirm = true;
+      showResult(result, "warn", "正在加入后台队列…");
+      return postAction(payload).then(function (r) {
+        if (!r || !r.ok) { reportResult(result, r); return; }
+        showResult(result, "ok", "已入队。点击右下角任务进度查看每项结果。");
+        if (result === "storeResult") { chosen = {}; draw(); }
+        loadStatus();
+      });
+    }).catch(function (e) {
+      showResult(result, "err", e.message + " 请先查看任务进度，避免重复提交。");
+    }).then(function () { busy = false; update(); });
+  }
+  function install(list, launch) {
+    if (!list.length) return;
+    var ids = list.map(function (a) { return a.id; });
+    var message = list.map(function (a) { return a.name; }).join("、");
+    if (ids.indexOf("pcl") >= 0) message += "\n\nPCL2 来自龙腾猫跃的官方仓库，校验后保存到当前用户的本地应用目录。" +
+      (launch ? "将请求打开启动器，游戏版本和账号在里面选择。" : "仅安装启动器。");
+    if (ids.some(function (id) { return id !== "pcl"; })) {
+      message += "\n\n通过 WinGet 静默安装，跳过已有版本。继续表示同意所选软件及软件源的许可条款。部分软件可能仍需系统授权。";
+    }
+    submit({action:"storeInstall", ids:ids, launch:launch}, launch ? "下载并启动 PCL2" : "安装 " + ids.length + " 款应用",
+      message, launch ? "pclResult" : "storeResult", launch ? "继续启动" : "开始安装", false);
+  }
+  function style(restore) {
+    var clean = !restore && $("cleanBundled").checked;
+    var s = $("deskStyle");
+    var msg = restore ? "还原首次应用本方案前的 14 项 Windows 设置。不会重新安装已卸载的程序。"
+      : s.options[s.selectedIndex].text + "\n\n保存原值后调整明暗主题、透明效果、字体、窗口与任务栏动画、菜单延迟、文件扩展名、资源管理器起始页、搜索图标、键盘重复和后台游戏回录。";
+    if (clean) msg += "\n\n另行备份后自动卸载匹配的 2345 好压、看图王、加速浏览器、快压、小鸟壁纸、360 压缩、壁纸和画报。只处理名称、厂商和卸载方式都通过检查的机器级项目。卸载无法通过还原桌面撤销。";
+    submit({action:"desktopPlan", style:restore ? "restore" : s.value, clean:clean}, restore ? "还原桌面" : "一键优化",
+      msg + "\n\n部分设置重新登录后生效。", "styleResult", restore ? "确认还原" : "开始优化", clean);
+  }
+  pageLoaders.store = loadStore;
+  $("storeRetry").onclick = loadStore;
+  $("storeGroups").onclick = function (e) { if (e.target.tagName === "BUTTON") { group = e.target.textContent; draw(); } };
+  $("storeGrid").onchange = function (e) {
+    var el = e.target;
+    if (el.tagName !== "INPUT") return;
+    chosen[el.value] = el.checked;
+    el.parentNode.classList.toggle("chosen", el.checked);
+    update();
+  };
+  $("storeSearch").oninput = draw;
+  $("selectVisible").onclick = function () { visible().filter(available).forEach(function (a) { chosen[a.id] = true; }); draw(); };
+  $("clearStore").onclick = function () { chosen = {}; draw(); };
+  $("storeGo").onclick = function () { install(selected(), false); };
+  $("storeAll").onclick = function () { install(apps, false); };
+  $("openPcl").onclick = function () { install([{id:"pcl",name:"PCL2"}], true); };
+  $("seeApps").onclick = function () { gotoPage("store"); };
+  $("quickStyle").onclick = function () { style(false); };
+  $("restoreStyle").onclick = function () { style(true); };
+  cmdCommands.push({label:"应用中心 · 游戏与创作",hint:"导航",run:function () { gotoPage("store"); }});
+  cmdCommands.push({label:"下载并启动 PCL2",hint:"应用",run:function () { gotoPage("dashboard"); $("openPcl").click(); }});
+  update();
 });
 
 /* 核心本地交互绑定完成后立即隐藏静态启动提示，再异步拉取数据 */

@@ -317,3 +317,99 @@ function packcode {
     }
     return [PSCustomObject]@{ Status = if ($registryFailed -eq 0) { "Success" } else { "Partial" }; Reason = "舒适度优化完成，注册表失败 $registryFailed 项" }
 }
+
+# 快速方案只写固定的当前用户键值。备份不提供任意写入路径。
+function Get-LabStylePlan {
+    param([ValidateSet("glass","night","lite")]$Style)
+    $light = [int]($Style -ne "night")
+    $glass = [int]($Style -ne "lite")
+    $theme = "Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    $explorer = "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+    $desktop = "Control Panel\Desktop"
+    @(
+        @{ key=$theme; name="AppsUseLightTheme"; value=$light }
+        @{ key=$theme; name="SystemUsesLightTheme"; value=$light }
+        @{ key=$theme; name="EnableTransparency"; value=$glass }
+        @{ key=$desktop; name="FontSmoothing"; value="2" }
+        @{ key=$desktop; name="FontSmoothingType"; value=2 }
+        @{ key=$desktop; name="MenuShowDelay"; value="120" }
+        @{ key="$desktop\WindowMetrics"; name="MinAnimate"; value=[string]$glass }
+        @{ key=$explorer; name="HideFileExt"; value=0 }
+        @{ key=$explorer; name="LaunchTo"; value=1 }
+        @{ key=$explorer; name="TaskbarAnimations"; value=$glass }
+        @{ key="Software\Microsoft\Windows\CurrentVersion\Search"; name="SearchboxTaskbarMode"; value=1 }
+        @{ key="Control Panel\Keyboard"; name="KeyboardDelay"; value="1" }
+        @{ key="Control Panel\Keyboard"; name="KeyboardSpeed"; value="30" }
+        @{ key="Software\Microsoft\Windows\CurrentVersion\GameDVR"; name="HistoricalCaptureEnabled"; value=0 }
+    )
+}
+
+function Set-LabDesktopStyle {
+    param([ValidateSet("glass","night","lite","restore")]$Style)
+    $ErrorActionPreference = "Stop"
+    $restore = $Style -eq "restore"
+    $plan = Get-LabStylePlan -Style $(if ($restore) { "glass" } else { $Style })
+    $user = [Microsoft.Win32.Registry]::CurrentUser
+    $backup = $user.CreateSubKey("Software\LabBoost\Desktop")
+    try {
+        $raw = $backup.GetValue("OriginalV1")
+        if (-not $raw) {
+            if ($restore) { throw "当前用户还没有桌面方案备份" }
+            $snapshot = foreach ($item in $plan) {
+                $key = $user.OpenSubKey($item.key)
+                $value = $null
+                if ($key) {
+                    try {
+                        $value = $key.GetValue($item.name)
+                        if ($null -ne $value -and $key.GetValueKind($item.name).ToString() -notin @("String","DWord")) {
+                            throw "无法无损备份 $($item.name)，已停止"
+                        }
+                    } finally { $key.Dispose() }
+                }
+                @{ name=$item.name; value=$value }
+            }
+            $raw = $snapshot | ConvertTo-Json -Compress
+            $backup.SetValue("OriginalV1",$raw)
+            if ($backup.GetValue("OriginalV1") -cne $raw) { throw "未能写入桌面备份" }
+        }
+        $original = @($raw | ConvertFrom-Json)
+        if ($original.Count -ne $plan.Count) { throw "桌面备份不完整" }
+        for ($i=0; $i -lt $plan.Count; $i++) {
+            $old = $original[$i]
+            if ($old.name -cne $plan[$i].name -or
+                ($null -ne $old.value -and $old.value -isnot [string] -and $old.value -isnot [int] -and $old.value -isnot [long])) {
+                throw "桌面备份格式不符"
+            }
+        }
+        for ($i=0; $i -lt $plan.Count; $i++) {
+            $item = $plan[$i]
+            $value = $item.value
+            if ($restore) { $value = $original[$i].value }
+            $key = $user.CreateSubKey($item.key)
+            try {
+                if ($null -eq $value) { $key.DeleteValue($item.name,$false) }
+                elseif ($value -is [string]) { $key.SetValue($item.name,$value,"String") }
+                else { $key.SetValue($item.name,[int]$value,"DWord") }
+                $actual = $key.GetValue($item.name)
+                if (($null -eq $actual) -ne ($null -eq $value) -or [string]$actual -cne [string]$value) {
+                    throw "复查未通过 $($item.name)"
+                }
+            } finally { $key.Dispose() }
+        }
+        if ($restore) { $backup.DeleteValue("OriginalV1") }
+    } finally { $backup.Dispose() }
+    try {
+        if (-not ("LabStyleNotify" -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LabStyleNotify {
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    public static extern IntPtr SendNotifyMessage(IntPtr h, uint m, IntPtr w, string l);
+}
+'@
+        }
+        [void][LabStyleNotify]::SendNotifyMessage([IntPtr]65535,26,[IntPtr]0,"ImmersiveColorSet")
+    } catch { Write-LabLog "桌面通知未送达，重新登录后生效" "WARN" }
+    Write-LabLog "桌面方案 $Style 已写入并复查 $($plan.Count) 项，部分设置需重新登录" "OK"
+}

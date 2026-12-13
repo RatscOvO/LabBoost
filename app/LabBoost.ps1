@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.2 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
+﻿# LabBoost v5.3.0 主控：默认本地 Web 控制台，-Cli 进入 TUI：先检查、克制清理、逐步隔离、安装后复查、失败可定位、可备份恢复。
 # -DryRun 只检查（与任何写模式组合直接拒绝）；-Auto 打印破坏清单并确认（-Yes 只跳过该确认）；
 # MEDIUM 需 -IncludeMedium，高风险修复需 -ConfirmHighRisk，环境清理需有选中目标或 -EnvironmentClean。
 # 退出码：0 成功；2 部分失败/残留/只检查发现问题；1 致命错误。
@@ -15,7 +15,9 @@ param(
     [string]$ExportOptProfile="",[string]$ImportOptProfile="",[string]$RestoreServiceBackup="",
     [string]$ExportConfig="",[string]$ImportConfig="",[string]$RestoreBackup="",[string]$RestoreActivationBackup="",
     [switch]$RestoreRegistry,[switch]$AllowContinueWithoutBackup,[switch]$IncludeSystemTemp,[switch]$Cli,[switch]$WebUI,
-    [ValidateSet("","cpp","java","python","web","algo")][string]$CoursePreset=""
+    [ValidateSet("","cpp","java","python","web","algo")][string]$CoursePreset="",
+    [string]$StoreApp="",[switch]$OpenPcl,
+    [ValidateSet("","glass","night","lite","restore","clean")][string]$DesktopPlan=""
 )
 $ErrorActionPreference="Continue"
 try{[Console]::InputEncoding=[Text.Encoding]::UTF8;[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8}catch{}
@@ -231,13 +233,23 @@ switch($choice.Trim().ToUpperInvariant()){
 }
 }
 if($Cli -or $Auto -or $SelfDestruct){Show-LabBanner -Version $Config.meta.version -IsAdmin $IsAdmin -CacheDir $CacheDir}
-$stringModes=@($ExportConfig,$ImportConfig,$RestoreBackup,$ExportOptProfile,$ImportOptProfile,$RestoreServiceBackup,$RestoreActivationBackup|Where-Object{-not [string]::IsNullOrWhiteSpace($_)}).Count
+$stringModes=@($StoreApp,$DesktopPlan,$ExportConfig,$ImportConfig,$RestoreBackup,$ExportOptProfile,$ImportOptProfile,$RestoreServiceBackup,$RestoreActivationBackup|Where-Object{-not [string]::IsNullOrWhiteSpace($_)}).Count
 $majorModes=@($WebUI,$Auto,$SelfDestruct,$PurgeBloatware,$DevProfile,$SwapMirrors,$UsbRescue,$ExportLiteZip,$DownloadOnly,$Audit,$CheckSources,$RestoreNetwork,$DryRun,$PreflightOnly,$ExportReport,$RetryCenter,$CheckCache,$SystemRepair,$SafeOptimize,$AppxInventory,$JunkCleanup,$ServicePlan,$ActivationStatus,$OfficialActivation|Where-Object{$_}).Count + $stringModes + $(if($CoursePreset){1}else{0})
 if($majorModes -gt 1){Write-Host "  [X] 不能同时指定多个主模式，请只选择一个。" -ForegroundColor Red;exit 1}
 # H1: DryRun 全局闸门，置于所有写操作之前；与写模式/字符串参数组合直接拒绝。
 if($Cli -and $majorModes -gt 0){Write-Host "  [X] -Cli 不能与主模式同时指定。" -ForegroundColor Red;exit 1}
 if($DryRun -and ($stringModes -gt 0 -or $RestoreRegistry -or $IncludeMedium -or $ConfirmHighRisk -or $EnvironmentClean -or $RefreshCache -or $AllowContinueWithoutBackup -or $IncludeSystemTemp)){
 Write-Host "  [X] -DryRun 只检查，不能与导出/导入/恢复/MEDIUM/高风险/环境清理/刷新缓存组合。" -ForegroundColor Red;exit 1
+}
+if($OpenPcl -and $StoreApp -ne "pcl"){Write-Host "启动选项仅限 PCL2";exit 1}
+if($StoreApp -or $DesktopPlan){
+    if(-not $Yes){Write-Host "请从 Web 确认，或明确指定 -Yes";exit 1}
+    try{
+        if($StoreApp){Invoke-LabAppInstall -Id $StoreApp -CacheDir $CacheDir -Launch:$OpenPcl}
+        elseif($DesktopPlan -eq "clean"){Invoke-LabQuickRemoval -Config $Config -RootDir $RootDir}
+        else{Set-LabDesktopStyle -Style $DesktopPlan}
+        exit 0
+    }catch{Write-LabLog $_.Exception.Message "ERROR";exit 2}
 }
 if($ExportConfig){Reset-LabRunStats;$ok=Export-LabConfig -RootDir $RootDir -DestinationPath $ExportConfig -Confirmed:$Yes;exit $(if($ok){0}else{2})}
 if($ImportConfig){Reset-LabRunStats;$ok=Import-LabConfig -RootDir $RootDir -SourcePath $ImportConfig -Confirmed:$Yes;exit $(if($ok){0}else{2})}

@@ -1,4 +1,4 @@
-﻿# LabBoost v5.2.2 本地 Web 控制台后端
+﻿# LabBoost v5.3.0 本地 Web 控制台后端
 # 安全边界：HttpListener 仅绑定 127.0.0.1 随机高端口；每次启动生成高熵 Token，
 # 所有 /api/* 必须带 X-LabBoost-Token（或 ?token= 仅用于浏览器下载链接）；
 # 写操作仅 POST。局域网秒传是独立 TcpListener（用户显式启动，独立 Token + LabDrop 隔离）。
@@ -285,7 +285,7 @@ function Get-LabWebMetrics {
     $logTail = @(Get-LabPlainTextTail -Path ([string]$script:LabLogFile) -TailLines 60)
     return @{
         ok = $true
-        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.2" }
+        version = if ($Config -and $Config.meta.version) { [string]$Config.meta.version } else { "5.3.0" }
         isAdmin = $IsAdmin
         cpuPercent = $cpu
         memoryPercent = $memPct
@@ -1026,10 +1026,18 @@ function Start-LabQueuedTasks {
             } catch {}
         }
         $hasActive = $false
+        if ($runnerAlive -and -not $queue) { throw "队列读取失败，已停止追加" }
         if ($queue) {
             $hasActive = (@($queue.tasks | Where-Object { $_.state -in @("pending", "running") }).Count -gt 0)
         }
         $fresh = $false
+        if ($runnerAlive -and $Kind -in @("storeInstall","desktopPlan")) {
+            foreach ($newTask in $taskList) {
+                if (@($queue.tasks | Where-Object { $_.state -in @("pending","running") -and $_.label -eq $newTask.label }).Count) {
+                    throw "队列中已有 $($newTask.label)，本次未重复提交"
+                }
+            }
+        }
         if (-not $queue -or (-not $hasActive -and -not $runnerAlive)) {
             $queue = @{
                 kind = $Kind; mainScript = $MainScript
@@ -1042,9 +1050,10 @@ function Start-LabQueuedTasks {
             } catch {}
         } else {
             if (-not $runnerAlive) {
-                # runner 已死但队列有残留：running 项标记 failed，pending 项保留待新 runner 执行。
+                # 不让新提交的应用任务意外触发中断前的卸载、优化或安装。
                 foreach ($task in @($queue.tasks)) {
                     if ($task.state -eq "running") { $task.state = "failed" }
+                    if ($task.state -eq "pending") { $task.state = "cancelled" }
                 }
             }
             $queue.kind = $Kind
@@ -2116,9 +2125,47 @@ function Invoke-LabScenarioApply {
     return $result
 }
 
+function New-LabQuickTasks {
+    param($Body,[bool]$HasWinGet)
+    if ($Body.confirm -isnot [bool] -or -not $Body.confirm) { throw "操作需要明确确认" }
+    if ($Body.action -eq "desktopPlan") {
+        $style = [string]$Body.style
+        $styles = @{ glass="晴空玻璃"; night="夜间柔光"; lite="轻快模式"; restore="还原桌面" }
+        if (-not $styles.ContainsKey($style)) { throw "未知桌面方案" }
+        if ($Body.clean -isnot [bool] -or ($style -eq "restore" -and $Body.clean)) { throw "清理选项无效" }
+        @{ label=$styles[$style]; args=@("-DesktopPlan",$style,"-Yes") }
+        if ($Body.clean) { @{ label="自动清理已知捆绑软件"; args=@("-DesktopPlan","clean","-Yes") } }
+        return
+    }
+    $apps = @(Get-LabStoreApps)
+    $ids = @($Body.ids)
+    if ($Body.action -ne "storeInstall" -or $ids.Count -lt 1 -or $ids.Count -gt $apps.Count) { throw "应用选择无效" }
+    if ($Body.launch -isnot [bool] -or ($Body.launch -and ($ids.Count -ne 1 -or $ids[0] -ne "pcl"))) { throw "仅支持单独启动 PCL2" }
+    $seen = @{}
+    foreach ($id in $ids) {
+        if ($id -isnot [string] -or $id -notin $apps.id) { throw "未知应用编号" }
+        if ($seen[$id]) { continue }
+        $seen[$id] = $true
+        $app = $apps | Where-Object { $_.id -eq $id } | Select-Object -First 1
+        if ($app.package -and -not $HasWinGet) { throw "未找到 WinGet，请安装应用安装程序。PCL2 可单独使用" }
+        $arguments = @("-StoreApp",$app.id,"-Yes")
+        if ($Body.launch) { $arguments += "-OpenPcl" }
+        @{ label=$app.name; args=$arguments }
+    }
+}
+
 function Invoke-LabWebAction {
     param($Body, $Config, [string]$RootDir, [string]$PackageRoot, [string]$CacheDir, [bool]$IsAdmin, [string]$MainScriptPath = "")
     $action = [string]$Body.action
+    if ($action -in @("storeInstall","desktopPlan")) {
+        try {
+            $tasks = @(New-LabQuickTasks -Body $Body -HasWinGet ([bool](Get-LabWinGetPath)))
+            if ($action -eq "desktopPlan" -and $Body.clean -and (-not $IsAdmin -or $script:LabSafeMode)) { throw "自动清理需管理员并退出安全模式，请取消勾选" }
+            $mainScript = if ($MainScriptPath) { $MainScriptPath } else { Join-Path $RootDir "LabBoost.ps1" }
+            if (-not (Test-Path -LiteralPath $mainScript -PathType Leaf)) { throw "找不到主脚本" }
+            return Start-LabQueuedTasks -RootDir $RootDir -MainScript $mainScript -Kind $action -Tasks $tasks
+        } catch { return @{ ok=$false; implemented=$true; message=$_.Exception.Message } }
+    }
     switch ($action) {
         "arm" {
             if (-not $Body.confirm) { return @{ ok = $false; implemented = $true; message = "一键武装需要 confirm=true 二次确认" } }
@@ -2358,7 +2405,7 @@ function Start-LabWebUI {
         return $false
     }
     $script:LabWebState = @{ Port = $port; Token = $token; Url = "${prefix}?token=$token" }
-    $verText = if ($Config -and $Config.meta -and $Config.meta.version) { [string]$Config.meta.version } else { "5.2.2" }
+    $verText = if ($Config -and $Config.meta -and $Config.meta.version) { [string]$Config.meta.version } else { "5.3.0" }
     Write-Host ""
     Write-Host "  LabBoost v$verText 本地 Web 控制台已启动（仅 127.0.0.1，Token 鉴权）" -ForegroundColor Green
     Write-Host "  地址: $($script:LabWebState.Url)" -ForegroundColor Cyan
@@ -2395,6 +2442,10 @@ function Start-LabWebUI {
                     "/api/status" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }
                         Send-LabWebJson $context 200 (Get-LabWebMetrics -Config $Config -RootDir $RootDir -IsAdmin $IsAdmin)
+                    }
+                    "/api/store" {
+                        if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok=$false; message="仅 GET" }; break }
+                        Send-LabWebJson $context 200 @{ ok=$true; apps=@(Get-LabStoreApps); winget=[bool](Get-LabWinGetPath) }
                     }
                     "/api/courses" {
                         if ($method -ne "GET") { Send-LabWebJson $context 405 @{ ok = $false; message = "仅 GET" }; break }

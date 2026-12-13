@@ -1850,7 +1850,7 @@ function Export-LabLitePackage {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RootDir,
-        [string]$Version = "5.2.2",
+        [string]$Version = "5.3.0",
         [string]$OutputDir = "",
         [switch]$NoPrompt
     )

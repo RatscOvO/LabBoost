@@ -16,6 +16,8 @@ $appDir = Join-Path $RootDir "app"
 . (Join-Path $appDir "modules\LabToolkit.ps1")
 . (Join-Path $appDir "modules\WebUI.ps1")
 
+. (Join-Path $appDir "modules\ComfortOpt.ps1")
+. (Join-Path $appDir "modules\BloatwarePurge.ps1")
 $passed = 0
 $failed = 0
 function Invoke-UnitTest {
@@ -58,6 +60,66 @@ function New-MockPortableDir {
 
 try {
     Write-Host "=== LabBoost 隔离单元测试（PS $($PSVersionTable.PSVersion)）==="
+
+    Invoke-UnitTest "应用中心 28 项可批量入队，重复选择只执行一次" {
+        $apps = @(Get-LabStoreApps)
+        Assert-True ($apps.Count -eq 28 -and @($apps.id | Sort-Object -Unique).Count -eq 28) "应用数量或 ID 不唯一"
+        $body = @{ action="storeInstall"; ids=@($apps.id); confirm=$true; launch=$false }
+        $batch = @(New-LabQuickTasks $body $true)
+        Assert-True ($batch.Count -eq 28 -and -not ($batch.args -contains "-OpenPcl")) "批量任务不能自动打开软件"
+        $body.ids = @("pcl","pcl")
+        $batch = @(New-LabQuickTasks $body $false)
+        Assert-True ($batch.Count -eq 1) "未去重"
+        $body.ids = @("pcl"); $body.launch = $true
+        $one = @(New-LabQuickTasks $body $false)
+        Assert-True (($one[0].args -join " ") -eq "-StoreApp pcl -Yes -OpenPcl") "PCL2 独立启动参数有误"
+    }
+    Invoke-UnitTest "无确认、伪造 ID、缺少安装器与清理误触均拒绝" {
+        foreach ($body in @(
+            @{ action="storeInstall"; confirm="false"; ids=@("pcl"); launch=$false },
+            @{ action="storeInstall"; confirm=$true; ids=@("pcl -Auto"); launch=$false },
+            @{ action="storeInstall"; confirm=$true; ids=@("pcl","kart"); launch=$false },
+            @{ action="storeInstall"; confirm=$true; ids=@("osu"); launch=$true },
+            @{ action="desktopPlan"; confirm=$true; style="restore"; clean=$true },
+            @{ action="desktopPlan"; confirm=$true; style="clean"; clean=$false }
+        )) {
+            $rejected = $false
+            try { $null = New-LabQuickTasks $body $false } catch { $rejected = $true }
+            Assert-True $rejected "不应放行 $($body | ConvertTo-Json -Compress)"
+        }
+    }
+    Invoke-UnitTest "三套桌面方案还原键一致，轻快模式降低特效" {
+        $glass = @(Get-LabStylePlan glass)
+        $lite = @(Get-LabStylePlan lite)
+        $night = @(Get-LabStylePlan night)
+        Assert-True ($lite.Count -eq 14 -and ($glass.name -join ",") -eq ($lite.name -join ",") -and ($glass.name -join ",") -eq ($night.name -join ",")) "原值备份键集合不一致"
+        Assert-True ($night[0].value -eq 0 -and $glass[0].value -eq 1 -and $lite[2].value -eq 0) "主题值错误"
+        $body = @{ action="desktopPlan"; confirm=$true; style="glass"; clean=$false }
+        Assert-True (@(New-LabQuickTasks $body $true).Count -eq 1) "不应默认卸载"
+        $body.clean=$true
+        $q=@(New-LabQuickTasks $body $true)
+        Assert-True ($q.Count -eq 2 -and $q[1].args[1] -eq "clean") "未生成独立清理任务"
+    }
+    Invoke-UnitTest "自动清理必须同时匹配产品与厂商且保留受保护软件" {
+        $rules = (Get-Content -LiteralPath (Join-Path $appDir "config.json") -Raw -Encoding UTF8 | ConvertFrom-Json).bloatwareRules
+        $item = @{ DisplayName="2345好压"; Publisher="上海二三四五"; InstallLocation="C:\Program Files\HaoZip" }
+        Assert-True (Test-LabQuickTarget $item $rules) "漏识别已知产品"
+        $item.Publisher="Unknown"
+        Assert-True (-not (Test-LabQuickTarget $item $rules)) "错误厂商"
+        $item.Publisher="2345"; $item.DisplayName="2345好压 教学版"
+        Assert-True (-not (Test-LabQuickTarget $item $rules)) "宽泛产品匹配"
+        $item.DisplayName="2345好压"; $item.InstallLocation="C:\VMware"
+        Assert-True (-not (Test-LabQuickTarget $item $rules)) "未保留强保护项"
+        $item.QuietUninstallString='"C:\Program Files\foo\uninstall.exe" /S & other'
+        Assert-True ($null -eq (Get-LabQuietRemoval $item)) "异常卸载串未被拒绝"
+    }
+    Invoke-UnitTest "备份失败后禁止进入卸载" {
+        function Test-IsAdministrator { return $true }
+        function New-LabPreRunBackup { return @{ Status="Partial" } }
+        $blocked = $false
+        try { Invoke-LabQuickRemoval @{settings=@{}} $tempBase } catch { $blocked=$_.Exception.Message -like "备份未成功*" }
+        Assert-True $blocked "备份不完整时没有中止"
+    }
 
     # 1. P0 自毁防误删：保留 app\LabProfile.zip、docs 下个人作业、无关 README.md
     Invoke-UnitTest "P0 自毁安全计划与模拟执行：保留 LabProfile.zip、docs 个人文件与无关 README" {

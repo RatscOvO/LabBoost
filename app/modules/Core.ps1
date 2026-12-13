@@ -1238,11 +1238,11 @@ function Invoke-LabHttpRangeDownload {
         $fs = New-Object System.IO.FileStream($PartFile, $mode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         $stream = $resp.GetResponseStream()
         try { $stream.ReadTimeout = 15000 } catch {}
-        $buffer = New-Object byte[] 65536
+        $buffer = New-Object byte[] 262144
         $downloaded = [int64]0
-        $windowStart = Get-Date
+        $windowStart = 0.0
         $windowBytes = [int64]0
-        $lastStateAt = Get-Date
+        $lastStateAt = 0.0
         while ($true) {
             if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) {
                 throw "下载超时（超过 $TimeoutSec 秒）"
@@ -1252,17 +1252,18 @@ function Invoke-LabHttpRangeDownload {
             $fs.Write($buffer, 0, $read)
             $downloaded += $read
             $windowBytes += $read
-            $windowSec = ((Get-Date) - $windowStart).TotalSeconds
+            $elapsed = $sw.Elapsed.TotalSeconds
+            $windowSec = $elapsed - $windowStart
             if ($windowSec -ge 15) {
                 $windowRate = $windowBytes / $windowSec
                 if ($windowRate -lt 5120) {
                     throw "低速看门狗：15 秒平均速率 $([int]$windowRate) B/s 低于 5120 B/s，中止切源"
                 }
-                $windowStart = Get-Date
+                $windowStart = $elapsed
                 $windowBytes = [int64]0
             }
-            if (((Get-Date) - $lastStateAt).TotalSeconds -ge 2) {
-                $lastStateAt = Get-Date
+            if (($elapsed - $lastStateAt) -ge 2) {
+                $lastStateAt = $elapsed
                 $rate = if ($sw.Elapsed.TotalSeconds -gt 0) { [int64]($downloaded / $sw.Elapsed.TotalSeconds) } else { [int64]0 }
                 Update-LabDownloadState -Fields @{
                     state = "downloading"; source = $Url; rateBps = $rate

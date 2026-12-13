@@ -1694,3 +1694,74 @@ function Invoke-BloatwarePurge {
     }
     return [PSCustomObject]@{ Status = $status; Reason = $reason; VerifiedCount = $totalVerified; ResidualCount = $residuals.Count }
 }
+
+# 快速方案仅处理指定产品的机器级静默卸载项，不按宽泛厂商或目录名删除。
+function Test-LabQuickTarget {
+    param($Item,$Rules)
+    if ($Item.SystemComponent -or $Item.NoRemove -or -not $Item.Publisher) { return $false }
+    $risk = Get-SoftwareRiskAssessment -Name $Item.DisplayName -Publisher $Item.Publisher -Rules $Rules -InstallLocation $Item.InstallLocation
+    if ($risk.Level -ne "HIGH") { return $false }
+    $products = @(
+        @{ name="2345好压|HaoZip|2345看图王|2345加速浏览器"; vendor="2345|二三四五" }
+        @{ name="快压|KuaiZip"; vendor="KuaiZip|快压|上海广乐" }
+        @{ name="小鸟壁纸|BirdWallpaper"; vendor="小鸟壁纸|BirdWallpaper|鲁大师|大师科技" }
+        @{ name="360压缩|360Zip|360壁纸|360画报"; vendor="360|奇虎|Qihoo" }
+    )
+    foreach ($product in $products) {
+        if ($Item.DisplayName -match ("^(?:" + $product.name + ")(?:\s+[vV]?\d+(?:\.\d+)*)?$") -and $Item.Publisher -match $product.vendor) { return $true }
+    }
+    return $false
+}
+
+function Get-LabQuietRemoval {
+    param($Item)
+    $guid = [string]$Item.PSChildName
+    if ($Item.WindowsInstaller -eq 1 -and $guid -match '^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}$') {
+        return @{ file=(Join-Path $env:SystemRoot "System32\msiexec.exe"); params=@("/x",$guid,"/qn","/norestart") }
+    }
+    $line = ([string]$Item.QuietUninstallString).Trim()
+    if ($line -notmatch '^"([^"]+\\(?:unins\d*|uninstall|uninst)\.exe)"\s+((?:/(?:s|silent|verysilent|norestart|suppressmsgboxes)\s*)+)$') { return }
+    $exe = $Matches[1]
+    $flags = $Matches[2].Trim() -split '\s+'
+    if (-not ($flags -match '^/(s|silent|verysilent)$')) { return }
+    if (-not $Item.InstallLocation -or $exe -notmatch '^[A-Za-z]:\\' -or $exe -match '\\\.\.?\\') { return }
+    if (-not (Test-LabPathUnderRoot -Path $exe -Root $Item.InstallLocation)) { return }
+    $roots = @($env:ProgramFiles,[Environment]::GetEnvironmentVariable("ProgramFiles(x86)"))
+    if (-not @($roots | Where-Object { $_ -and (Test-LabPathUnderRoot -Path $exe -Root $_) }).Count) { return }
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction Stop
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.GetNameInfo("SimpleName",$false) -ne $Item.Publisher) { return }
+    return @{ file=$exe; params=$flags }
+}
+
+function Invoke-LabQuickRemoval {
+    param($Config,[string]$RootDir)
+    $ErrorActionPreference = "Stop"
+    if ($script:LabDryRun -or $script:LabSafeMode -or -not (Test-IsAdministrator)) { throw "自动卸载需要管理员权限且不在只读或安全模式" }
+    $backup = New-LabPreRunBackup -Config $Config -RootDir $RootDir -CreateRestorePoint:([bool]$Config.settings.createRestorePoint)
+    if ($backup.Status -ne "Success") { throw "备份未成功，已跳过全部卸载" }
+    $failed = 0
+    $removed = 0
+    foreach ($prefix in @("SOFTWARE","SOFTWARE\WOW6432Node")) {
+        $root = "HKLM:\$prefix\Microsoft\Windows\CurrentVersion\Uninstall"
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($item in Get-ItemProperty -Path "$root\*") {
+            if (-not (Test-LabQuickTarget $item $Config.bloatwareRules)) { continue }
+            try {
+                $spec = Get-LabQuietRemoval $item
+                if (-not $spec) { throw "缺少可验证的静默卸载方式，保留原程序" }
+                $proc = Start-Process -FilePath $spec.file -ArgumentList $spec.params -PassThru
+                if (-not $proc.WaitForExit(120000)) { throw "静默卸载超时，请稍后复查" }
+                if ($proc.ExitCode -notin @(0,3010) -or (Test-Path -LiteralPath $item.PSPath)) {
+                    throw "卸载项仍在或卸载异常，退出码 $($proc.ExitCode)"
+                }
+                Write-LabLog "已卸载并复查 $($item.DisplayName)" "OK"
+                $removed++
+            } catch {
+                Write-LabLog "$($item.DisplayName) 未完成。$($_.Exception.Message)" "WARN"
+                $failed++
+            }
+        }
+    }
+    Write-LabLog "自动清理完成，卸载 $removed 项，未完成 $failed 项" "INFO"
+    if ($failed) { throw "部分项目未卸载，详见日志" }
+}

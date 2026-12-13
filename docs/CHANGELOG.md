@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.3.0
+
+- 增加应用中心、PCL2 校验与启动、三套桌面方案、原值还原和可选的静默清理。
+- 首页折叠高级工具，任务抽屉支持长队列滚动，保留前导零任务 ID。
+- HTTP 回退下载改用单调计时与 256 KiB 缓冲区，减少每块读写的脚本调用。
+
 ## 5.2.2
 
 - 实机复现并根治 Windows PowerShell 5.1 下 Web 控制台 `/api/status` 卡死：新增 `Get-LabPlainTextTail` 以共享只读流返回纯字符串数组，消除 PS 5.1 `Get-Content` 附带 `PSDrive`/`PSProvider` ETS 属性触发 `ConvertTo-Json -Depth 8` 序列化爆炸；同时并发化 `/api/env`、移除 `/api/processes` 同步 CIM 慢查询、将 `PerformanceCounter` 初始化移入后台线程并修复 `Stop-LabLanDrop` 误清监控缓存。

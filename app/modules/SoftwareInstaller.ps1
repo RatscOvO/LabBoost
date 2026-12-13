@@ -1467,3 +1467,128 @@ function Invoke-SoftwareInstallation {
         }
     }
 }
+
+# 所有可执行动作由本地目录生成，客户端不可指定 URL、命令或安装参数。
+function Get-LabStoreApps {
+    @(
+        @{ id="pcl"; name="PCL2"; group="游戏"; note="龙腾猫跃的 Minecraft 启动器，独立下载" }
+        @{ id="osu"; name="osu!"; group="游戏"; note="跟着节拍点按音符"; package="ppy.osu" }
+        @{ id="kart"; name="SuperTuxKart"; group="游戏"; note="卡丁车竞速与道具赛"; package="SuperTuxKart.SuperTuxKart" }
+        @{ id="luanti"; name="Luanti"; group="游戏"; note="自由搭建方块世界"; package="LuantiTeam.Luanti" }
+        @{ id="ttd"; name="OpenTTD"; group="游戏"; note="规划铁路与运输网络"; package="OpenTTD.OpenTTD" }
+        @{ id="tux"; name="SuperTux"; group="游戏"; note="企鹅横版跳跃冒险"; package="SuperTux.SuperTux" }
+        @{ id="steam"; name="Steam"; group="游戏"; note="管理自己的游戏库"; package="Valve.Steam" }
+        @{ id="stars"; name="Stellarium"; group="探索"; note="从地球上任意地点看星空"; package="Stellarium.Stellarium" }
+        @{ id="math"; name="GeoGebra"; group="探索"; note="拖动函数图像和几何模型"; package="GeoGebra.CalculatorSuite" }
+        @{ id="wall"; name="Lively Wallpaper"; group="探索"; note="互动动态壁纸，会占用图形资源"; package="rocksdanister.LivelyWallpaper" }
+        @{ id="godot"; name="Godot"; group="创作"; note="自己做 2D 和 3D 游戏"; package="GodotEngine.GodotEngine" }
+        @{ id="krita"; name="Krita"; group="创作"; note="画插画与逐帧动画"; package="KDE.Krita" }
+        @{ id="blender"; name="Blender"; group="创作"; note="建模、渲染与动画"; package="BlenderFoundation.Blender" }
+        @{ id="obs"; name="OBS Studio"; group="创作"; note="录屏与直播"; package="OBSProject.OBSStudio" }
+        @{ id="cut"; name="Kdenlive"; group="创作"; note="多轨视频剪辑"; package="KDE.Kdenlive" }
+        @{ id="audio"; name="Audacity"; group="创作"; note="剪音乐、录音与降噪"; package="Audacity.Audacity" }
+        @{ id="score"; name="MuseScore"; group="创作"; note="写谱与试听合奏"; package="Musescore.Musescore" }
+        @{ id="bili"; name="哔哩哔哩"; group="影音"; note="看视频与番剧"; package="Bilibili.Bilibili" }
+        @{ id="music"; name="网易云音乐"; group="影音"; note="听歌与同步歌单"; package="NetEase.CloudMusic" }
+        @{ id="vlc"; name="VLC"; group="影音"; note="播放本地视频与音频"; package="VideoLAN.VLC" }
+        @{ id="send"; name="LocalSend"; group="工具"; note="手机、平板和电脑互传"; package="LocalSend.LocalSend" }
+        @{ id="search"; name="Everything"; group="工具"; note="按文件名快速搜索"; package="voidtools.Everything" }
+        @{ id="zip"; name="7-Zip"; group="工具"; note="解压和打包文件"; package="7zip.7zip" }
+        @{ id="power"; name="PowerToys"; group="工具"; note="取色、分区与快捷工具"; package="Microsoft.PowerToys" }
+        @{ id="pdf"; name="SumatraPDF"; group="工具"; note="轻量阅读 PDF 和电子书"; package="SumatraPDF.SumatraPDF" }
+        @{ id="code"; name="VS Code"; group="开发"; note="写代码、调试与终端"; package="Microsoft.VisualStudioCode" }
+        @{ id="git"; name="Git"; group="开发"; note="管理项目版本"; package="Git.Git" }
+        @{ id="java"; name="Temurin JDK 21"; group="开发"; note="Java 开发和部分游戏版本"; package="EclipseAdoptium.Temurin.21.JDK" }
+    )
+}
+
+function Get-LabWinGetPath {
+    if (-not $env:LOCALAPPDATA) { return "" }
+    $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\winget.exe"
+    if (Test-Path -LiteralPath $alias -PathType Leaf) { return $alias }
+    return ""
+}
+
+function Install-LabPcl {
+    param([string]$CacheDir)
+    $root = Join-Path $env:LOCALAPPDATA "LabBoost\Apps\PCL2\2.99.1.1"
+    $exe = Join-Path $root "Plain Craft Launcher 2.exe"
+    $exeHash = "dc4590213f4f63d9a02b7de64b1919b66c04bf4a402398fb5e005f3897c1cc5c"
+    if (Test-Path -LiteralPath $exe) {
+        if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $exeHash) {
+            throw "PCL2 程序已更新或发生变化。已保留原文件，请手动检查 $exe"
+        }
+        Write-LabLog "已核验本地 PCL2，跳过联网与解压" "OK"
+        return $exe
+    }
+    $revision = "827f9a387edb6b54df53ed1edc0c1e07504c7b93"
+    $file = [uri]::EscapeDataString("最新正式版.zip")
+    $urls = @("https://raw.githubusercontent.com/Meloong-Git/PCL/$revision/$file",
+              "https://github.com/Meloong-Git/PCL/raw/$revision/$file")
+    $archive = Join-Path $CacheDir "PCL2-2.99.1.1.zip"
+    $hash = "623c792932081849186e5cb36473127f9c5c29ed292d99d6f3ea8e23a4cc7d4d"
+    if (-not (Invoke-LabDownload -Urls $urls -OutFile $archive -DisplayName "PCL2 正式版" -MinSizeBytes 2600000 -ExpectedSha256 $hash)) {
+        throw "PCL2 下载或校验失败，请检查 GitHub 连接或提供对应原版缓存"
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    [void][IO.Directory]::CreateDirectory($root)
+    $tmp = Join-Path $root ([guid]::NewGuid().ToString("N") + ".tmp")
+    try {
+        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            $entry = $zip.GetEntry("Plain Craft Launcher 2.exe")
+            if (-not $entry -or $entry.Length -ne 6028288) { throw "PCL2 包结构不匹配" }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $false)
+        } finally { $zip.Dispose() }
+        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $exeHash) { throw "PCL2 主程序校验失败" }
+        [IO.File]::Move($tmp,$exe)
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
+    Write-LabLog "已安装 PCL2 到 $root" "OK"
+    return $exe
+}
+
+function Start-LabPcl {
+    param([string]$Exe)
+    $folder = Split-Path -Parent $Exe
+    if (Test-IsAdministrator) {
+        # 由当前桌面 Explorer 发起，避免直接继承队列的管理员权限。
+        $shell = New-Object -ComObject Shell.Application -ErrorAction Stop
+        $handle = 0
+        $desktop = $null
+        try { $desktop = $shell.Windows().FindWindowSW(0, $null, 8, [ref]$handle, 1) } catch {}
+        if ($desktop -and $desktop.Document.Application) {
+            $desktop.Document.Application.ShellExecute($Exe, "", $folder, "open", 1)
+        } else {
+            Start-Process -FilePath (Join-Path $env:SystemRoot "explorer.exe") -ArgumentList ('"' + $Exe + '"') -ErrorAction Stop
+        }
+    } else {
+        Start-Process -FilePath $Exe -WorkingDirectory $folder -ErrorAction Stop
+    }
+    Write-LabLog "已向 Windows 请求打开 PCL2，游戏版本及登录在启动器内选择" "OK"
+}
+
+function Invoke-LabAppInstall {
+    param([string]$Id, [string]$CacheDir, [switch]$Launch)
+    $app = Get-LabStoreApps | Where-Object { $_.id -eq $Id } | Select-Object -First 1
+    if (-not $app) { throw "无效应用编号" }
+    if ($app.id -eq "pcl") {
+        $path = Install-LabPcl -CacheDir $CacheDir
+        if ($Launch) { Start-LabPcl -Exe $path }
+        return
+    }
+    $winget = Get-LabWinGetPath
+    if (-not $winget) { throw "请从 Microsoft Store 安装或更新应用安装程序，启用 WinGet" }
+    # 在子进程中核验 Windows 应用包，避免以管理员身份信任用户可写目录中的同名程序。
+    $installer = Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop |
+        Where-Object { $_.PackageFamilyName -eq "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe" -and $_.Status -eq "Ok" } |
+        Select-Object -First 1
+    if (-not $installer -or -not $installer.InstallLocation) { throw "未能验证微软应用安装程序" }
+    $winget = Join-Path $installer.InstallLocation "winget.exe"
+    if (-not (Test-Path -LiteralPath $winget -PathType Leaf)) { throw "请更新微软应用安装程序" }
+    Write-LabLog "正在通过 WinGet 安装 $($app.name) [$($app.package)]" "STEP"
+    & $winget install --id $app.package --exact --source winget --silent --disable-interactivity --no-upgrade --accept-source-agreements --accept-package-agreements
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { Write-LabLog "WinGet 已完成 $($app.name)" "OK"; return }
+    if ($code -in @(0x8A150061,0x8A15010D)) { Write-LabLog "$($app.name) 已安装，无需升级" "INFO"; return }
+    throw "WinGet 未完成 $($app.name)，退出码 $code，详见任务日志"
+}
