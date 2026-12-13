@@ -1,3 +1,57 @@
+<p align="center">
+  <img src="docs/nene/cover.jpg" alt="LabBoost · Nene OS，草薙宁宁与她的薄荷色实训工作台" width="100%">
+</p>
+
+<h1 align="center">LabBoost · Nene OS</h1>
+<p align="center"><strong>把 Windows 机房电脑和 Linux 虚拟机放进同一个工作台。</strong><br>宁宁陪你切换终端、传作业、看负载，也会在下课前提醒你把文件带走。</p>
+<p align="center"><a href="https://github.com/RatscOvO/LabBoost/tree/preview/nene-os-6"><strong>浏览 6.0 Preview 2</strong></a>　·　<a href="https://github.com/RatscOvO/LabBoost/archive/refs/heads/preview/nene-os-6.zip">下载预览版源码 ZIP</a>　·　<a href="https://github.com/RatscOvO/LabBoost/tree/preview/nene-os-6/linux">Linux 工具箱</a></p>
+
+**当前分支说明**　这里是 v5.2.1 基础版。上方的预览分支包含宁宁、Linux Studio 和虚拟机联动，下载时请使用上方链接。
+
+## 和宁宁一起上实训课
+
+<img align="right" src="docs/nene/nene.png" alt="草薙宁宁" width="115">
+
+给两台虚拟机分别起名 **Server** 和 **Client**。切换卡片就能回到各自的终端，打开文件页可以把配置文件拖到选中的机器。需要同时检查两台机器时，勾选目标、核对命令，再按主机查看结果。
+
+宁宁会在任务执行、负载偏高或连接中断时改变提示。拖动她可以给终端让出位置，点击可以打开快捷菜单。在「工作台设置」中可以随时隐藏她。
+
+![Nene OS 批量任务与虚拟机状态卡片，使用演示数据](docs/nene/studio.jpg)
+
+*界面截图使用示例主机和模拟读数。*
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 同时看几台机器的状态 | 设备卡片每 5 秒更新，薄荷色曲线显示 CPU，紫色显示内存 |
+| 从 Windows 操作 Linux | 每台虚拟机有独立的 SSH 终端，SFTP 支持双向传输 |
+| 让宁宁帮忙排错 | 先看本机规则生成的诊断摘要，也可选用本地 Ollama。模型回答不会自动执行 |
+| 把工具箱带进虚拟机 | 连接后选「发送 Linux 工具箱」，按提示在虚拟机运行脚本 |
+| 没网也要练习 | 单独运行 Linux Studio，按 C 组合命令、W 看实时状态、T 预览主题 |
+
+## 从 GitHub 源码启动
+
+下载上方 **6.0 预览版源码** 并完整解压。源码不含便携版的 Node.js 运行环境和预装依赖。
+
+- **Windows 联动工作台**　安装 Node.js 24 和 npm，双击根目录的 `Start-Nene.cmd`。首次启动需联网获取锁定版本的依赖，运行期间保留启动窗口。
+- **Linux 独立工具箱**　把 `linux/lab.sh` 复制到虚拟机，运行 `bash lab.sh`。只读体检无需管理员权限。
+- **Windows 基础工具箱**　双击 `启动-LabBoost.bat`。应用中心、同学互传和清理中心都从这里进入。
+
+联动仅用于自己获准管理的实验机。确认 SSH 已启用，在虚拟机本地核对主机指纹再登录。网络页会新建备用配置，保留当前连接。请在虚拟机本地启用新配置，避免远程修改地址后失联。
+
+<details>
+<summary><strong>看看宁宁的八套配色和四种终端布局</strong></summary>
+
+![宁宁主题试衣间，樱花色富士山与终端预览](docs/nene/looks.jpg)
+
+在 Linux 工具箱中按 **T → S** 可以只试用临时终端，输入 `exit` 返回。桌面选项需主动开启，按 **T → R** 可单独恢复。实际效果取决于 Linux 桌面和终端版本。
+
+</details>
+
+> 这是以《世界计划》草薙宁宁为灵感的非官方同人主题，与原作及其权利方无隶属或官方合作关系。角色相关权利归原权利人所有。封面与图标基于用户提供的参考图创作，使用项目代码时请单独考虑角色素材的使用权限。
+
+
+---
+
 # LabBoost v5.2.1 — 机房极速工作站（本地 Web 控制台）
 
 LabBoost 面向中国学校实训机房：校园网认证/代理/DNS、流氓软件残留、运行库与开发环境、常见系统异常。
