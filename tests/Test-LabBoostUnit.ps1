@@ -132,7 +132,7 @@ try {
     Invoke-UnitTest "连接证书每次重新生成，私钥可用" {
         $a=New-LabPeerCertificate
         $b=New-LabPeerCertificate
-        try { Assert-True ($a.HasPrivateKey -and $b.HasPrivateKey -and $a.Thumbprint -ne $b.Thumbprint) "互传证书无效" }
+        try { Assert-True ($a.PublicKey.Key.get_KeySize() -eq 2048 -and $b.PublicKey.Key.get_KeySize() -eq 2048 -and $a.HasPrivateKey -and $b.HasPrivateKey -and $a.Thumbprint -ne $b.Thumbprint) "互传证书无效" }
         finally { $a.Dispose(); $b.Dispose() }
     }
     Invoke-UnitTest "互传保留正常名称，拒绝路径穿越、设备名与备用数据流" {

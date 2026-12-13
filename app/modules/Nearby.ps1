@@ -19,8 +19,12 @@ function Get-LabPeerInterfaces {
     }
 }
 function New-LabPeerCertificate {
-    $rsa = [Security.Cryptography.RSA]::Create()
-    $rsa.KeySize = 2048
+    # Windows PowerShell's default CSP exposes a read-only KeySize.
+    $rsa = if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        [Security.Cryptography.RSACng]::new(2048)
+    } else {
+        [Security.Cryptography.RSA]::Create(2048)
+    }
     $cert = $null
     try {
         $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=LabBoost",$rsa,
