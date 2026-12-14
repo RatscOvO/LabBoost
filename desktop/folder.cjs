@@ -80,6 +80,6 @@ async function folder(root,job,check){
   }
   return out
  }
- return {name:base+'.zip',id:hash.digest('hex'),size,read}
+ return {root,name:base+'.zip',id:hash.digest('hex'),size,read}
 }
 module.exports={folder};

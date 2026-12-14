@@ -4,11 +4,12 @@ const [runtime,out]=process.argv.slice(2);
 if(!out||fs.existsSync(out)||!fs.existsSync(p.join(runtime,'electron.exe')))throw Error('需要 Electron 目录和未使用的输出路径');
 const copy=(from,to)=>fs.cpSync(from,to,{recursive:true});
 copy(runtime,out);
+require('./windows-bundle.cjs')(out);
 copy(p.join(__dirname,'QuickStart.txt'),p.join(out,'QuickStart.txt'));
 fs.rmSync(p.join(out,'resources','default_app.asar'),{force:true});
 const dest=p.join(out,'resources','app');
 fs.mkdirSync(dest,{recursive:true});
-for(const file of ['main.cjs','pool.cjs','folder.cjs','preload.cjs','package.json'])copy(p.join(__dirname,file),p.join(dest,file));
+for(const file of ['machines.cjs','storage.cjs','usb.ps1','entry.html','entry.cjs','entry-preload.cjs','entry-ui.js','main.cjs','windows.cjs','transfers.cjs','pool.cjs','folder.cjs','preload.cjs','package.json'])copy(p.join(__dirname,file),p.join(dest,file));
 for(const file of ['studio','linux/lab.sh','LICENSE'])copy(p.join(__dirname,'..',file),p.join(dest,file));
 const exe=p.join(out,'electron.exe'),target=p.join(out,'LabBoost.exe');
 if(process.env.LABBOOST_ICON){

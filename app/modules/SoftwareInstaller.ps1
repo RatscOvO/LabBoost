@@ -865,6 +865,7 @@ function Invoke-SoftwareInstallation {
     foreach ($item in $enabledSoft) {
         $idx++
         Write-Host ""
+        Write-LabLog "处理组件 $idx/$($enabledSoft.Count) · $($item.name)" "STEP"
         Write-Host "  [$idx/$($enabledSoft.Count)] 处理组件: $($item.name) — $($item.description)" -ForegroundColor Magenta
 
         # 在处理完 aria2 后（或第一个非 aria2 组件前），若非 DownloadOnly 且存在多个未命中缓存的待装包，自动启动后台异步预取流水线

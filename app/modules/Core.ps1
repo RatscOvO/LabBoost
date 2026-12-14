@@ -3,6 +3,7 @@
 # 兼容 Windows PowerShell 5.1 & PowerShell 7+
 # ==============================================================================
 
+$script:LabLiveFile = $null
 $script:LabLogFile = $null
 $script:LabAria2Exe = $null
 $script:LabRefreshCache = $false
@@ -300,6 +301,17 @@ function Write-LabLog {
         [string]$Level = "INFO"
     )
     $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    if ($script:LabLiveFile -and $Level -ne "DEBUG") {
+        try {
+            $text = ($Message -replace 'https?://\S+', '[链接]' -replace '[\r\n]+',' ')
+            $live = "[$ts][$Level] $text`r`n"
+            $enc = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::AppendAllText($script:LabLiveFile,$live,$enc)
+            if ($Level -eq "STEP" -and $text.StartsWith("[步骤 ")) {
+                [System.IO.File]::WriteAllText(($script:LabLiveFile + ".stage"),$text,$enc)
+            }
+        } catch {}
+    }
     if ($script:LabLogFile) {
         try {
             $line = "[$ts][$Level] $Message`r`n"

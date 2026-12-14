@@ -1,8 +1,8 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nene OS · LabBoost</title>
 <link rel="icon" href="/nene.png"><link rel="stylesheet" href="/term.css"><link rel="stylesheet" href="/style.css">
-<header><img src="/nene.png" alt="宁宁"><div><b>LabBoost <em>✦</em></b><small>NENE OS　/　STUDIO</small></div><button id="island">连接本机中…</button><select id="scene" aria-label="工作台场景"><option value="auto">随时间变化</option><option value="dawn">樱色清晨</option><option value="day">晴空舞台</option><option value="sunset">落日晚霞</option><option value="night">星夜乐园</option></select><button id="recent">最近连接</button><button id="settings">工作台设置</button><button id="add" class="primary">＋ 连接虚拟机</button></header>
+<header><img src="/nene.png" alt="宁宁"><div><b>LabBoost <em>✦</em></b><small>NENE OS　/　STUDIO</small></div><button id="island">连接本机中…</button><select id="scene" aria-label="工作台场景"><option value="paper">青柠手帐 · 随时间</option><option value="auto">晴空舞台 · 随时间</option><option value="dawn">樱色清晨</option><option value="day">晴空舞台</option><option value="sunset">落日晚霞</option><option value="night">星夜乐园</option></select><button id="recent">最近连接</button><button id="settings">工作台设置</button><button id="add" class="primary">＋ 连接虚拟机</button></header>
 <main><div class="layout"><nav><button data-tab="home">⌂　工作台</button>
-<button data-tab="pool" id="poolTab" hidden>◈　局域网共享池</button><button data-tab="shell">⌘　交互终端</button><button data-tab="files">⇄　文件互传</button><button data-tab="services">◉　服务与日志</button><button data-tab="network">⑂　网络配置</button><button data-tab="batch">▤　批量任务</button><button data-tab="ai">✦　宁宁助手</button>
+<button data-tab="windowsTools" hidden id="windowsTab">⊞　Windows 工具箱</button><button data-tab="pool" id="poolTab" hidden>◈　局域网共享池</button><button data-tab="storageTools" hidden id="storageTab">▤　虚拟机与磁盘</button><button data-tab="shell">⌘　交互终端</button><button data-tab="files">⇄　文件互传</button><button data-tab="services">◉　服务与日志</button><button data-tab="network">⑂　网络配置</button><button data-tab="batch">▤　批量任务</button><button data-tab="ai">✦　宁宁助手</button>
 <div class="note">仅连接自己的实验机<br>当前会话不保存密码<br>关闭页面会断开 SSH</div></nav>
 <div class="content">
 <section id="home">
@@ -30,14 +30,28 @@
 <path d="M0 247Q244 157 375 217T670 192" stroke="#ace3da" stroke-width="32" fill="none"/>
 <g fill="white" font-size="29"><text x="234" y="107">✦</text><text x="430" y="62">✧</text><text x="55" y="78">♪</text><text x="611" y="174">✦</text></g>
 </svg>
-<div class="greet"><small id="day"></small><h1 id="hello">和宁宁一起实训</h1><p id="tip"></p>
-<button id="first" class="primary">＋ 连接虚拟机</button> <button id="resume">最近连接</button></div>
+<div class="scrap" aria-hidden="true">
+<svg viewBox="0 0 310 220" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="153" cy="111" r="96" fill="#fcfffa" stroke="white" stroke-width="10"/>
+<circle cx="153" cy="111" r="95" fill="#e4f3c6" stroke="#89b77d" stroke-width="1.5" stroke-dasharray="3 6"/>
+<path d="M244 50C218 22 245 7 256 26C278 9 293 37 253 54Z" fill="#def7b2" stroke="#64926c" stroke-width="2.5"/>
+<path d="M263 70Q256 54 272 60Q292 53 271 77Z" fill="#ffdce6" stroke="#ad748e" stroke-width="2"/>
+<path d="M39 114q2 17 14 18q-13 1-15 18q-3-17-14-18q13-2 15-18Z" stroke="#779d65" fill="#e6f7a4" stroke-width="2"/>
+<circle cx="59" cy="57" r="7" fill="#daf4aa" stroke="#739f70" stroke-width="2"/><circle cx="41" cy="72" r="3" fill="#729f86"/>
+</svg></div><span class="signature" aria-hidden="true">Kusanagi Nene</span>
+<div class="greet"><small id="day"></small><span id="feeling"></span><h1 id="hello">和宁宁一起实训</h1><p id="tip"></p>
+<button id="first" class="primary">＋ 连接虚拟机</button> <button id="resume">最近连接</button> <button id="wrapUp">下课检查</button></div>
 <img src="/nene.png" alt="宁宁"></section>
 </section>
 <div id="fleet"></div>
+<dialog id="checklist"><small>AFTER CLASS　 /　 NENE OS</small><h2>下课前，和我一起检查一下吧。</h2>
+<div id="checkRows"></div><p>记得保存作业、带走文件，并检查独立运行的 Windows 安装窗口。这里只检查当前工作台，不会自动停止任务。</p>
+<div class="row"><button id="recheck">重新检查</button><button id="checkPool" hidden>查看共享池</button><button class="primary" id="checkClose">知道啦</button></div></dialog>
 <dialog id="history"><h2>最近连接</h2><p>仅在当前页面保留地址、用户名和主机指纹，重连需重新登录。</p><div id="saved"></div><div class="row"><button id="forget">忘记已断开设备</button><button class="primary" id="closeRecent">返回</button></div></dialog>
 <dialog id="activity"><div class="row"><h2>本次活动</h2><button id="clearTasks">清空</button><button class="primary" id="closeLog">返回</button></div><p>仅在本页保留最近 40 条。批量命令输出可展开查看，关闭页面会清空。</p><div id="events"></div></dialog>
 <section id="desk">
+<button hidden id="nearbyHome"><span>⇄</span><div>局域网共享池<small id="nearbyHint">附近文件 · 临时公共区 · 共享剪贴板</small></div><b>查看 ›</b></button>
+<button hidden id="windowsHome"><span>⊞</span><div>Windows 工具箱<small>应用下载与安装　·　电脑优化　·　系统修复</small></div><b>打开 ›</b></button>
 <div class="pair"><div class="panel"><h2>快捷操作</h2><div class="shortcuts">
 <button data-open="shell"><b>›_</b>交互终端</button><button data-open="files"><b>⇄</b>文件互传</button>
 <button id="sendKit"><b>↓</b>Linux 工具箱</button><button data-open="ai"><b>✧</b>宁宁诊断</button></div></div>
@@ -45,30 +59,72 @@
 </section>
 <article hidden>
 <div class="row" id="vmTarget"><strong id="target">还没有选中虚拟机</strong><button id="bye">断开连接</button></div>
+<section id="storageTools" hidden>
+<small>NENE OS　 /　 STORAGE</small><h2>虚拟机与磁盘</h2>
+<div class="poolBox"><div class="row"><b>U 盘与移动硬盘</b><button id="usbRefresh">检测 USB 磁盘</button></div>
+<small>仅列出有盘符的非系统 USB 磁盘。弹出受阻时，可选择关闭或强制结束已核实的普通应用。系统进程或占用来源不明时请手动排查。</small><div id="usbRows"></div></div>
+<div id="storageMessage" role="status">仅在你点击后扫描本机，结果不会上传。</div>
+<div class="poolBox"><h3>虚拟机整理</h3>
+<p>扫描桌面、文档、下载和虚拟机登记目录，或手动选择位置，最多查找 5 层。请完全关机，先备份，再整理。</p>
+<div class="row"><button id="scanCommon" class="primary">识别常用位置</button><button id="scanDir">选择目录扫描</button></div>
+<div id="vmRows"></div>
+<p>整目录移动，包含隐藏文件。仅改外层目录名，保留配置、磁盘和快照文件名。请确认没有外部快照、链接克隆或其他依赖。移动后需重新打开或注册配置文件。</p>
+<div class="row"><button id="chooseDest">选择目标位置</button><small id="destText">未选择</small></div>
+<input id="groupName" maxlength="180" placeholder="新建集合文件夹（选填，例如 Linux 实训）" aria-label="新建集合文件夹">
+<p>同盘直接移动。跨盘逐文件校验 SHA-256，默认保留源目录。</p>
+<label><input id="recycleOriginal" type="checkbox"> 跨盘校验成功后，尝试将原目录送入回收站</label>
+<div class="row"><button id="moveMachines" class="primary">整理选中项…</button></div></div>
+</section>
+<section id="windowsTools" hidden>
+<small>LABBOOST　 /　 WINDOWS</small><h2>Windows 工具箱</h2>
+<p>不用连接虚拟机。选择要在这台电脑上进行的操作。</p>
+<div class="windowsGrid">
+<button data-windows="web"><b>应用中心与一键武装</b><small>打开原版控制台，在浏览器中选择软件、课程环境或完整部署。执行前请核对改动。</small></button>
+<button data-windows="download"><b>自动下载软件包</b><small>按原配置下载到本机缓存，暂不安装。已有缓存可复用。</small></button>
+<button data-windows="menu"><b>电脑优化与修复</b><small>打开完整菜单。按 5 进行系统优化，Z 进入安全优化，R 进入修复中心。</small></button>
+<button data-windows="check"><b>先做一次体检</b><small>检查运行库、网络与缓存，生成报告。不会安装软件或更改系统设置。</small></button>
+</div>
+<div class="row"><button data-windows="admin">管理员控制台</button><span>仅在需要机器级安装或清理时使用。</span></div>
+<p id="windowsStatus" role="status">运行期间请保留独立打开的命令窗口。若控制台无法启动，可打开 WindowsTools 目录里的 Menu.cmd。</p>
+</section>
 <section id="pool" hidden>
 <div class="row"><h2>局域网共享池</h2><small id="poolStatus">等待连接</small><button id="poolLeave" hidden>退出共享池</button></div>
+<p id="poolError" role="alert"></p>
+<div id="poolTask" hidden><div class="row"><span id="poolLabel"></span><button id="poolPause" hidden>暂停</button><button id="poolStop">取消并清除</button></div><progress id="poolProgress" max="1"></progress></div>
+<p id="poolNotice" role="status"></p><div class="poolBox" id="publicPanel"><b>附近公开文件 · 免配对</b><small>仅显示同学主动公开的文件。请核对来源，点击下载后选择位置。</small><div id="publicRows"></div></div>
+<div class="poolBox" id="queueBox" hidden><b>本机下载队列</b>
+<small>逐个下载。重启后重新加入有相同文件的池，再点「继续」。任务名、保存位置和未完成数据留在这台电脑上。</small>
+<div id="queueRows"></div></div>
+<small>测速只读对方文件的前 16 MiB，不保存。可与实际下载速度对比。</small>
 <div id="poolLobby">
-<p>让同学也打开 LabBoost。选同一局域网的网卡建池，再私下告诉同学共享码。</p>
+<p>让同学也打开 LabBoost。选同一局域网的网卡建池，再私下告诉同学 4 位数字。配对后可查看临时公共区和共享剪贴板。</p>
 <div class="poolBox"><h3>创建共享池</h3>
 <div class="row"><select id="poolNic" aria-label="共享网卡"></select><button class="primary" id="poolCreate">创建共享池</button></div></div>
 <div class="poolBox"><h3>加入同学的共享池</h3>
 <div id="poolNearby"></div>
-<div class="row"><input id="poolIp" placeholder="房主 IPv4 地址" aria-label="房主 IP" maxlength="15"><input id="poolCode" placeholder="16 位共享码" aria-label="共享码" maxlength="16" autocomplete="off" spellcheck="false"><button class="primary" id="poolJoin">加入</button></div></div>
+<div class="row"><input id="poolIp" placeholder="房主 IPv4 地址" aria-label="房主 IP" maxlength="15"><input id="poolCode" placeholder="4 位数字" aria-label="共享码" maxlength="4" inputmode="numeric" autocomplete="off" spellcheck="false"><button class="primary" id="poolJoin">加入</button></div></div>
 <p>自动发现使用 UDP 43187，文件传输使用 TCP 43187。广播被拦截时可手填 IP。网络若隔离了同学的设备，手动加入也可能失败。</p>
 </div>
 <div id="poolRoom" hidden>
 <div class="poolBox">
 <div id="poolAddress"></div>
-<details id="poolSecret"><summary>显示共享码 · 仅发给信任的同学</summary><code id="poolToken"></code></details>
-<p>所有持码成员都能下载和发布。只分享选中的文件，原件保留在原电脑。房主和文件提供者请保持在线。</p>
-<div id="poolDrop"><b>拖入文件或已关机的虚拟机文件夹</b><small>支持 VMDK、OVA、ISO 等。文件夹将作为 ZIP64 共享，包含所有子目录及隐藏文件。</small></div>
+<div id="poolSecret">配对码　<code id="poolToken"></code>　仅告诉信任的同学</div>
+<p>房主和提供者请保持在线。默认仅已配对成员可见。</p>
+<label id="publicLabel"><input type="checkbox" id="publicOnce"> 仅下次共享免配对 · 局域网所有人可下载所选文件、文件夹或限时文件</label></div>
+<div class="poolBox"><div class="row"><b>临时公共区</b><select id="tempMinutes" aria-label="共享时长"><option value="10">10 分钟</option><option value="30" selected>30 分钟</option><option value="60">1 小时</option><option value="120">2 小时</option></select><button id="tempAdd">限时共享文件</button></div>
+<small>到期停止本机提供，保留原件和已下载副本。其他人提供的相同内容仍可用。</small><div id="tempList"></div></div>
+<details open class="poolBox"><summary>共享剪贴板 · 每人一条，10 分钟后过期</summary>
+<div id="clipList"></div>
+<p>只发送框内的文字，不会自动读取剪贴板。全池可见，请勿发送口令或密钥。</p>
+<textarea rows="2" id="clipText" maxlength="2000" placeholder="粘贴要分享的命令或文字，最多 2000 字符"></textarea>
+<div class="row"><button id="clipSend">发布或替换</button><button id="clipClear">撤回我的文字</button></div></details>
+<div class="poolBox"><div id="poolDrop"><b>拖入文件或已关机的虚拟机文件夹</b><small>支持 VMDK、OVA、ISO 等。文件夹将作为 ZIP64 共享，包含所有子目录及隐藏文件。</small></div>
 <div class="row"><button id="poolFolder">共享文件夹</button><button id="poolAdd" class="primary">＋ 共享文件</button><label><input type="checkbox" id="poolWarm"> 预缓存并为同学提供文件开头</label><small id="poolBytes"></small></div>
 </div>
-<div id="poolTask" hidden><div class="row"><span id="poolLabel"></span><button id="poolPause" hidden>暂停</button><button id="poolStop">取消任务</button></div><progress id="poolProgress" max="1"></progress></div>
-<p id="poolNotice" role="status"></p><div class="row"><input id="poolFind" placeholder="搜索共享文件" aria-label="搜索共享文件"><small id="poolTotal"></small></div><div id="poolList"></div>
+<div class="row"><input id="poolFind" placeholder="搜索共享文件" aria-label="搜索共享文件"><small id="poolTotal"></small></div><div id="poolList"></div>
 <small>请核对文件来源和扩展名。下载完成后不会自动打开。停止共享无法撤回已传出的副本。</small>
 </div>
-<p id="poolError" role="alert"></p>
+
 </section>
 <section id="shell"><div class="row"><p>交互式 Bash · 每台机器独立保留终端</p><button id="kit">发送 Linux 工具箱</button><button id="start">开启终端</button><button id="paste">粘贴</button></div><div id="sent" hidden></div><div id="terms"></div></section>
 <section id="files" hidden><div class="row"><button id="up">↑ 上级</button><input id="path" value="." aria-label="远端目录"><button id="load">打开</button></div>
@@ -86,8 +142,8 @@ uptime
 df -h /</textarea><button id="run" class="primary">核对目标和命令</button><pre id="results"></pre></section>
 <section id="ai" hidden><h2>宁宁 · 本地诊断</h2><p>离线规则先检查已连接机器的状态。可选用本机 Ollama，模型名称需与已安装的模型一致。只发送问题和下方摘要，不发送终端内容或密码，回答不会自动执行。</p><pre id="brief"></pre><button id="inspect">生成诊断摘要</button><input id="model" placeholder="本机模型名，例如 qwen3:8b"><textarea id="question" rows="3" placeholder="例如：为什么只有内网地址，没法访问外网？"></textarea><button id="ask" class="primary">询问本地模型</button><pre id="answer"></pre></section>
 </article></div></div></main>
-<div id="pet"><div id="bubble">点我打开快捷菜单</div><button id="petBtn" aria-label="宁宁快捷菜单"><img draggable="false" src="/nene.png" alt="宁宁"></button><div hidden id="quick"><button data-go="shell">终端</button><button data-go="files">传文件</button><button data-go="ai">诊断</button><button id="hide">隐藏</button></div></div>
+<div id="pet"><div id="bubble">点我打开快捷菜单</div><button id="petBtn" aria-label="宁宁快捷菜单"><img draggable="false" src="/nene.png" alt="宁宁"></button><div hidden id="quick"><button id="petCheck">下课检查</button><button data-go="shell">终端</button><button data-go="files">传文件</button><button data-go="ai">诊断</button><button id="hide">隐藏</button></div></div>
 <div id="toast" hidden role="status"></div>
-<dialog id="prefs"><h2>定制工作台</h2><div id="toggles"></div><button class="primary" id="done">完成</button></dialog>
+<dialog id="prefs"><h2>定制工作台</h2><div id="toggles"></div><button id="prefsCheck">下课检查</button> <button class="primary" id="done">完成</button></dialog>
 <dialog id="login"><h2>连接 Linux</h2><form id="join" autocomplete="off"><div class="fields"><label>备注（可选）<input id="alias" placeholder="例如 DNS 服务器" maxlength="24"></label><label>地址<input required id="host" placeholder="192.168.10.2"></label><label>SSH 端口<input required type="number" id="port" min="1" max="65535" value="22"></label></div><label>用户名<input id="user" required placeholder="student"></label><label>密码 / 密钥口令<input type="password" id="password" autocomplete="new-password"></label><label>或者选择 SSH 私钥（可选）<input type="file" id="key"></label><p>仅支持手动填写的私网 IPv4。连接前请在虚拟机本地核对对应主机公钥的 SHA256 指纹。</p><div class="row"><button type="button" id="cancel">取消</button><button id="enter" class="primary">读取指纹并核对</button></div><p id="reason"></p></form></dialog>
 <script src="/term.js"></script><script src="/fit.js"></script><script src="/ui.js"></script></html>

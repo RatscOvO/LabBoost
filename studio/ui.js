@@ -64,20 +64,98 @@ function card(title,stats,p){
  }
  if(p)el.onclick=()=>{if(p!==current)select(p)};return el
 }
+let poolView=null, poolChecked=0, lastInput=Date.now(), moment=null;
+for(const name of ['pointerdown','keydown','wheel'])document.addEventListener(name,()=>{const wake=Date.now()-lastInput>120000;lastInput=Date.now();if(wake)updateHome()},{passive:true});
+try{
+ const scene=localStorage.getItem('lb-scene');
+ if([...$('scene').options].some(o=>o.value===scene))$('scene').value=scene
+}catch{}
+function sensePool(s){
+ const held=s.queue.rows.filter(r=>r.state==='held').length;
+ const shared=s.files.filter(f=>f.mine);
+ const summary={downloads:s.downloads,held,paused:s.job?.paused,active:!!s.job,online:s.online,host:!!s.host,
+  mine:shared.length,public:shared.filter(f=>f.visible).length,clips:s.clips.filter(c=>c.mine).length,
+  incoming:s.clips.filter(c=>!c.mine).length,nearby:s.publicFiles.length,
+  temp:s.files.filter(f=>!f.mine&&f.expires).length,queue:s.queue.rows.length,
+  percent:s.job?.total?Math.min(100,Math.floor(s.job.done/s.job.total*100)):null};
+ if(poolView){
+  const report=(message,action)=>{
+   moment={message,until:Date.now()+15000};
+   addEvent('共享池',action);say(message)
+  };
+  if(summary.downloads>poolView.downloads)report('校验通过，文件收好啦。','下载校验通过');
+  else if(summary.incoming>poolView.incoming)report('收到了共享文字，复制前先核对一下哦。','收到共享文字');
+  else if(summary.temp>poolView.temp)report('临时区有新文件，记得在到期前保存。','收到临时文件');
+  else if(summary.nearby>poolView.nearby)report('附近有新文件，先看看是谁发的吧。','发现公开文件')
+ }
+ poolChecked=Date.now();poolView=summary;
+ updateHome()
+}
+function neneStatus(h){
+ const s=Date.now()-poolChecked<12000?poolView:null;
+ if(ws.readyState>=2)return ['warn','连接断开','本机服务已断开，请重新启动工作台。'];
+ if(ws.readyState===0)return ['busy','准备中','正在连接本机服务…'];
+ if(current?.error)return ['warn','检查连接','暂时读不到 '+current.title+' 的状态，请检查连接。'];
+ if(current?.data?.mem>=90||current?.data?.cpu>=95)return ['warn','负载较高',current.title+' 有点忙，先保存一下作业吧。'];
+ if(s?.paused||s?.held&&!s.active)return ['warn','等待续传','有文件还没传完，去下载队列看看来源是否在线吧。'];
+ if(s?.host&&!s.online)return ['warn','等待重连','暂时联系不上房主，我会继续尝试。'];
+ if(s?.active)return ['busy','传输中','我在处理共享文件'+(s.percent===null?'…':'，当前进度 '+s.percent+'%。')+' 请保持工作台开启。'];
+ if(busy)return ['busy','专注中','正在处理 '+busy+' 项任务，点顶部状态条查看记录。'];
+ if(moment?.until>Date.now())return ['happy','新消息',moment.message];
+ if(s?.public)return ['happy','公开分享中','你有 '+s.public+' 份文件可免码下载，下课前记得停止共享。'];
+ if(s?.temp||s?.incoming)return ['happy','有新内容','池里有 '+s.temp+' 份限时文件、'+s.incoming+' 条同学发来的文字。'];
+ if(Date.now()-lastInput>120000)return ['sleep','小憩中　zZ','我眯一小会儿……回来后点一下工作台就好。'];
+ if(current)return ['happy','已连接','已选中 '+current.title+'，我陪你一起检查实验环境。'];
+ if(s?.nearby)return ['happy','附近分享','附近有 '+s.nearby+' 份公开文件。点下方共享池就能查看。'];
+ return h<5||h>=22?['sleep','夜读中　☾','还在做实验呀？收工前，我陪你检查一遍。']:
+ h>=11&&h<14?['happy','午间休息','先把作业保存好，再去吃饭吧。下午见。']:
+ ['happy','准备就绪','在 Linux 中运行 ip -br a 查看地址，再连接虚拟机。']
+}
+function showChecks(){
+ const box=$('checkRows');box.replaceChildren();
+ const row=(text,alert=false)=>{const el=document.createElement('p');el.textContent=text;if(alert)el.className='attention';box.append(el)};
+ row(peers.size?'还有 '+peers.size+' 台虚拟机连接中，退出前请保存远端工作。':'当前没有 SSH 连接。',!!peers.size);
+ row(busy||transferring?'工作台仍有任务在处理，请等待结束。':'当前没有正在处理的工作台任务。',!!busy||transferring);
+ if(window.nenePool){
+  const s=poolView;
+  if(!s||Date.now()-poolChecked>12000)row('无法确认共享状态，请打开共享池核实。',true);
+  else{
+   row((s.active?'正在处理共享文件。':'')+'下载队列 '+s.queue+' 项，其中 '+s.held+' 项待恢复。',!!s.queue||s.active);
+   row('我提供的文件 '+s.mine+' 份，其中免码公开 '+s.public+' 份。已发布文字 '+s.clips+' 条。',!!s.mine||!!s.clips);
+   if(s.host)row('仍在共享池中。退出前先确认同学已经下载完成。',true)
+  }
+ }
+ $('checkPool').hidden=!window.nenePool
+}
+async function inspectDesk(){
+ $('quick').hidden=true;
+ if(!$('checklist').open)$('checklist').showModal();
+ if(window.nenePool){
+  $('checkRows').textContent='正在核对共享池…';
+  try{sensePool(await window.nenePool.call('state'))}catch{poolChecked=0}
+ }
+ showChecks()
+}
+for(const id of ['wrapUp','petCheck','recheck'])click(id,inspectDesk);
+click('prefsCheck',()=>{$('prefs').close();return inspectDesk()});
+click('checkClose',()=>$('checklist').close());
+click('checkPool',()=>{$('checklist').close();tab('pool')});
 function updateHome(){
  const now=new Date(),h=now.getHours();
  const period=h<5||h>=19?'night':h<8?'dawn':h<17?'day':'sunset';
- document.body.dataset.scene=$('scene').value==='auto'?period:$('scene').value;
+ document.body.classList.toggle('paper',$('scene').value==='paper');
+ document.body.dataset.scene=['auto','paper'].includes($('scene').value)?period:$('scene').value;
  $('day').textContent=now.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'　 /　 NENE OS';
  const greeting=h<5?'夜深了':h<11?'早上好':h<14?'中午好':h<18?'下午好':'晚上好';
  $('hello').textContent=greeting+'，'+(current?'继续实训吧':'准备好了吗？');
  const lost=ws.readyState>=2;
- $('tip').textContent=lost?'本机服务已断开，请重新启动工作台。':
- ws.readyState===0?'正在连接本机服务…':busy?'正在处理 '+busy+' 项任务，点顶部状态条查看记录。':
- current?.error?'暂时读不到 '+current.title+' 的状态，请检查连接。':
- current?.data?.mem>=90||current?.data?.cpu>=95?current.title+' 负载较高，记得先保存作业。':
- current?'已选中 '+current.title+'，我陪你一起检查实验环境。':
- '在 Linux 中运行 ip -br a 查看地址，再连接虚拟机。';
+ const [state,label,message]=neneStatus(h);
+ $('feeling').dataset.state=state;$('feeling').textContent=label;
+ $('tip').textContent=message;
+ if(Date.now()-lastAction>8000){
+  $('pet').dataset.mood=state;
+  $('bubble').textContent=state==='happy'&&!(moment?.until>Date.now())?'点我打开快捷菜单':message
+ }
  $('first').textContent=current?'进入终端 →':'＋ 连接虚拟机';
  $('add').disabled=$('first').disabled=lost;
 }
@@ -90,7 +168,7 @@ function latest(){
   box.append(line)
  }
 }
-$('scene').onchange=updateHome;
+$('scene').onchange=()=>{try{localStorage.setItem('lb-scene',$('scene').value)}catch{}updateHome()};
 setInterval(updateHome,30000);
 click('resume',()=>$('recent').click());
 click('more',()=>$('island').click());
@@ -119,7 +197,7 @@ function select(p){
 function tab(name){
  page=name;stopFollow();
  document.body.dataset.page=name;
- $('vmTarget').hidden=name==='pool';if(name==='pool')refreshPool();
+ $('vmTarget').hidden=name==='pool'||name==='windowsTools'||name==='storageTools';if(name==='pool')refreshPool();
  $('desk').hidden=name!=='home';
  document.querySelector('article').hidden=name==='home';
  for(const b of all('[data-tab]')){$(b.dataset.tab).hidden=b.dataset.tab!==page;b.classList.toggle('active',b.dataset.tab===page)}
@@ -190,7 +268,7 @@ async function tick(){
  for(const p of peers.values())refresh(p);
  local=await rpc('host');render();
  if(follow&&!document.hidden&&!logBusy)$('logs').click();
- if(Date.now()-lastAction>120000){$('bubble').textContent='休息一下吧… zZ';$('pet').dataset.mood='sleep'}
+
 }
 ws.onopen=guarded(tick);setInterval(guarded(tick),5000);
 function result(r){return r.out+r.err+'\n退出码 '+(r.code??'未知')}
@@ -330,7 +408,7 @@ function option(id,label,fn){
 option('showTrend','显示虚拟机 CPU 和内存趋势',()=>{if($('showLocal'))render()});
 option('showLocal','显示本机资源卡',()=>render());
 option('showPet','显示宁宁挂件',on=>$('pet').hidden=!on);
-option('showIntro','显示欢迎卡片',on=>$('welcome').style.display=on?'':'none');
+option('showIntro','显示欢迎卡片',on=>{document.body.classList.toggle('noIntro',!on);$('welcome').style.display=on?'':'none'});
 click('settings',()=>$('prefs').showModal());click('done',()=>$('prefs').close());
 click('island',()=>{drawEvents();$('activity').showModal()});
 click('hide',()=>{$('showPet').click();$('quick').hidden=true});
@@ -400,17 +478,24 @@ click('kit',async()=>{
 });
 
 // The isolated desktop bridge exposes pool actions only. Browser Studio stays local.
+let openMarker=null;
 let poolPending=false,lastFiles='',lastNetworks='',lastNearby='',poolReading=false;
 const poolBytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
 async function poolDo(op,arg){
- const control=['pause','resume','cancel'].includes(op);
+ const control=['pause','resume','cancel','clip','copyClip'].includes(op);
  if(poolPending&&!control)return;
  if(!control)poolPending=true;
  $('poolError').textContent='';
  try{
-  if(op==='drop')await window.nenePool.drop(arg);else await window.nenePool.call(op,arg);
+  const publish=['drop','temporary','folder','publish'].includes(op);
+  const visible=publish&&$('publicOnce').checked;
+  if(publish)$('publicOnce').checked=false;
+  if(op==='drop')await window.nenePool.drop(arg,visible);else await window.nenePool.call(op,publish?{visible,payload:arg}:arg);
+  if(op==='clip'){$('clipText').value='';notify(arg?'文字已共享':'已撤回')}
+  if(op==='copyClip')notify('已复制，执行命令前请先核对内容');
   if(['create','join','leave'].includes(op)){
-   $('poolFind').value='';$('poolCode').value='';$('poolSecret').open=op==='create';
+   $('clipText').value='';
+   $('poolFind').value='';$('poolCode').value='';$('publicOnce').checked=false;$('poolIp').value='';lastNearby='';
    addEvent('共享池',({create:'已创建',join:'已加入',leave:'已退出'})[op])
   }
  }catch(e){$('poolError').textContent=e.message.replace(/^.*?Error: /,'')+'　请核对网络、共享码、系统时间和文件状态。'}
@@ -418,33 +503,100 @@ async function poolDo(op,arg){
 }
 function poolFiles(files){
  const q=$('poolFind').value.trim().toLowerCase();
- files=files.filter(f=>f.name.toLowerCase().includes(q));
+ files=files.filter(f=>f.expires||f.name.toLowerCase().includes(q));
  $('poolTotal').textContent=files.length+' 个文件 · 去重后 '+poolBytes(files.reduce((n,f)=>n+f.size,0));
  const marker=q+'|'+JSON.stringify(files);
  if(lastFiles===marker)return;
  lastFiles=marker;
- const list=$('poolList');list.replaceChildren();
+ const list=$('poolList');list.replaceChildren();$('tempList').replaceChildren();
  if(!files.length)list.textContent=q?'没有符合条件的文件。':'池里还没有文件，点「共享文件」放入第一份作业吧。';
  for(const f of files){
   const row=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('small'),btn=document.createElement('button');
   row.className='row';name.textContent=f.name;name.title='SHA-256 '+f.id;
-  detail.textContent=poolBytes(f.size)+' · '+(f.mine?'我提供的':f.copies+' 个来源'+(f.localCache?' · 已预缓存':'')+(f.helpers?' · '+f.helpers+' 台缓存':''));
+  detail.textContent=poolBytes(f.size)+' · '+(f.mine?(f.visible?'我已公开 · 免配对':'我提供的 · 仅池内'):f.copies+' 个来源'+(f.localCache?' · 已预缓存':'')+(f.helpers?' · '+f.helpers+' 台缓存':''));
   btn.textContent=f.mine?'停止共享':'下载';btn.onclick=()=>poolDo(f.mine?'remove':'download',f.id);
-  row.append(name,detail,btn);
-  if(f.saved&&!f.mine){
+  row.append(name,detail,btn);speedButton(row,f);
+  if(!f.mine&&!f.expires&&/\.(vmdk|vhdx?|vdi|ova|qcow2|img|iso|zip)$/i.test(f.name)){
+   const delta=document.createElement('button');delta.textContent='增量另存';
+   delta.title='先选旧文件，再另存完整副本。仅复用相同位置的匹配块。';
+   delta.onclick=()=>poolDo('delta',f.id);row.append(delta)
+  }
+  if(f.saved&&!f.mine&&!f.expires){
    const relay=document.createElement('button');relay.textContent='接力共享';
    relay.onclick=()=>{if(confirm('将已下载的「'+f.name+'」重新校验后共享给全池成员？即使原提供者停止共享，其他人仍可从你这里下载。'))poolDo('relay',f.id)};
    row.append(relay)
   }
-  list.append(row)
+  if(f.expires){detail.textContent+=' · '+new Date(f.expires).toLocaleTimeString()+' 到期';$('tempList').append(row)}
+  else list.append(row)
+ }
+}
+let lastClips='';
+function showSharedText(clips){
+ const marker=JSON.stringify(clips);if(marker===lastClips)return;lastClips=marker;
+ const box=$('clipList');box.replaceChildren();
+ for(const c of clips){
+  const line=document.createElement('div'),label=document.createElement('small'),copy=document.createElement('button'),pre=document.createElement('pre');
+  label.textContent=(c.mine?'我':c.ip)+' · '+new Date(c.until).toLocaleTimeString()+' 到期';
+  copy.textContent='复制';copy.onclick=()=>poolDo('copyClip',c);pre.textContent=c.text;
+  line.append(label,pre,copy);box.append(line)
+ }
+}
+let queueKey='';
+function showQueue(q){
+ const key=JSON.stringify(q);if(key===queueKey)return;
+ queueKey=key;$('queueBox').hidden=!q.rows.length&&!q.warning;
+ const box=$('queueRows');box.textContent=q.warning;
+ for(const [index,r] of q.rows.entries()){
+  const line=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('small');
+  line.className='row';name.textContent=r.name;
+  status.textContent=r.state==='active'?'正在处理':r.state==='waiting'?'排队中':(r.error||'待恢复')+' · 已保留 '+poolBytes(r.done);
+  line.append(name,status);
+  function option(text,op){
+   const btn=document.createElement('button');btn.textContent=text;
+   btn.onclick=()=>{if(op!=='discard'||confirm('移除该任务并删除对应的未完成数据？'))poolDo(op,r.token)};
+   line.append(btn)
+  }
+  if(r.state==='held'){
+   if(r.available)option('继续','continue');else status.textContent+=' · 等待来源'
+  }
+  if(r.state!=='active'){
+   if(index>0&&q.rows[index-1].state!=='active')option('上移','up');
+   option('移除','discard')
+  }
+  box.append(line)
  }
 }
 async function refreshPool(){
- if(poolReading||!window.nenePool||page!=='pool')return;
+ if(poolReading||!window.nenePool)return;
  poolReading=true;
  try{
   const s=await window.nenePool.call('state');
-  $('poolLobby').hidden=!!s.host;$('poolRoom').hidden=$('poolLeave').hidden=!s.host;
+  sensePool(s);
+  const temps=s.files.filter(f=>f.expires).length;
+  $('nearbyHint').textContent='附近公开 '+s.publicFiles.length+' 份 · '+(s.host?'临时文件 '+temps+' 份 · 共享文字 '+s.clips.length+' 条':'发现 '+s.found.length+' 个池 · 配对查看临时文件和文字');
+  if(s.publicFiles.length)$('nearbyHint').textContent+=' · '+s.publicFiles[0].name.slice(0,36);
+  if(page!=='pool')return;
+  const marker=JSON.stringify(s.publicFiles.map(f=>[f.id,f.name,f.size,f.sources[0],f.expires]));
+  $('publicPanel').hidden=!!s.host&&!s.publicFiles.length;
+  if(marker!==openMarker){
+   openMarker=marker;const box=$('publicRows');box.textContent=s.publicFiles.length?'':'还没有人公开文件。';
+   for(const f of s.publicFiles){
+    const row=document.createElement('div'),title=document.createElement('strong'),meta=document.createElement('small'),btn=document.createElement('button');
+    row.className='row';title.textContent=f.name;meta.textContent=f.sources[0]+' · '+poolBytes(f.size)+(f.expires?' · '+new Date(f.expires).toLocaleTimeString()+' 到期':'');
+    btn.textContent='下载';btn.onclick=()=>poolDo('download',f.id);row.append(title,meta,btn);speedButton(row,f);box.append(row)
+   }
+  }
+  $('poolNotice').textContent=s.notice;$('poolTask').hidden=!s.job;
+  if(s.job){
+   const j=s.job,ratio=j.done/(j.total||1);
+   $('poolPause').hidden=!j.downloading;$('poolPause').textContent=j.paused?'继续':'暂停';
+   $('poolPause').disabled=!!j.paused&&!!s.host&&!s.online&&!j.guest;
+   const eta=j.eta==null?'':j.eta>60?Math.ceil(j.eta/60)+' 分钟':j.eta+' 秒';
+   const status=j.paused?j.reason:j.speed?poolBytes(j.speed)+'/s · '+(j.speed*8/1e6).toFixed(1)+' Mbps · 预计剩余 '+eta:'';
+   $('poolLabel').textContent=j.label+'　'+Math.floor(ratio*100)+'% · '+poolBytes(j.done)+' / '+poolBytes(j.total)+'　'+status+(j.reused?' · 本地复用 '+poolBytes(j.reused):'');
+   $('poolProgress').value=ratio
+  }
+  showSharedText(s.clips);showQueue(s.queue);$('poolLobby').hidden=!!s.host;$('poolRoom').hidden=$('poolLeave').hidden=!s.host;
   $('poolStatus').textContent=s.host?(s.online?s.count+' 台在线 · '+s.files.length+' 个文件':'房主暂时离线，正在重试'):'本地发现中';
   $('poolToken').textContent=s.code||'';
   if(!s.host){
@@ -456,6 +608,7 @@ async function refreshPool(){
    const nearby=JSON.stringify(s.found);
    if(nearby!==lastNearby){
     lastNearby=nearby;
+    if(s.found.length===1&&!$('poolIp').value)$('poolIp').value=s.found[0];
     $('poolNearby').textContent=s.found.length?'发现共享池　':s.warning||'正在查找附近的共享池，也可以手动填写地址。';
     for(const ip of s.found){const b=document.createElement('button');b.textContent=ip;b.onclick=()=>{$('poolIp').value=ip;$('poolCode').focus()};$('poolNearby').append(b)}
    }
@@ -464,23 +617,20 @@ async function refreshPool(){
   $('poolAddress').textContent=(s.owner?'我是房主　':'房主　')+s.host;
   $('poolSecret').hidden=!s.owner;$('poolWarm').checked=!!s.warm;
   $('poolBytes').textContent=poolBytes(s.cached)+' / 32 MiB';
-  $('poolNotice').textContent=s.notice;$('poolTask').hidden=!s.job;
-  if(s.job){
-   const j=s.job,ratio=j.done/(j.total||1);
-   $('poolPause').hidden=!j.downloading;$('poolPause').textContent=j.paused?'继续':'暂停';
-   $('poolPause').disabled=!!j.paused&&!s.online;
-   const eta=j.eta==null?'':j.eta>60?Math.ceil(j.eta/60)+' 分钟':j.eta+' 秒';
-   const status=j.paused?j.reason:j.speed?poolBytes(j.speed)+'/s · 预计剩余 '+eta:'';
-   $('poolLabel').textContent=j.label+'　'+Math.floor(ratio*100)+'% · '+poolBytes(j.done)+' / '+poolBytes(j.total)+'　'+status;
-   $('poolProgress').value=ratio
-  }
   poolFiles(s.files);
-  $('poolLeave').disabled=poolPending;
-  $('poolFolder').disabled=$('poolAdd').disabled=poolPending||!s.online;
-  for(const b of all('#poolList button'))b.disabled=poolPending||(!s.online&&b.textContent!=='停止共享')
+  $('poolLeave').disabled=poolPending||!!s.job;
+  $('tempAdd').disabled=$('poolFolder').disabled=$('poolAdd').disabled=poolPending||!!s.job||!s.online;
+  for(const b of all('#poolList button,#tempList button'))b.disabled=poolPending||(!!s.job&&!['下载','增量另存'].includes(b.textContent))||(!s.online&&b.textContent!=='停止共享')
  }catch(e){$('poolError').textContent=e.message}finally{poolReading=false}
 }
 if(window.nenePool){
+ $('nearbyHome').hidden=false;$('nearbyHome').onclick=()=>tab('pool');
+ $('poolCode').oninput=()=>{$('poolCode').value=$('poolCode').value.replace(/[^0-9]/g,'')};
+ $('poolCode').onkeydown=e=>{if(e.key==='Enter')$('poolJoin').click()};
+ refreshPool();
+ $('clipSend').onclick=()=>{const msg=$('clipText').value;if(msg.trim())poolDo('clip',msg)};
+ $('clipClear').onclick=()=>poolDo('clip','');
+ $('tempAdd').onclick=()=>poolDo('temporary',Number($('tempMinutes').value));
  $('poolFind').oninput=refreshPool;
  $('poolPause').onclick=()=>poolDo($('poolPause').textContent==='继续'?'resume':'pause');
  $('poolTab').hidden=false;
@@ -497,6 +647,124 @@ if(window.nenePool){
  $('poolJoin').onclick=()=>poolDo('join',{ip:$('poolIp').value.trim(),code:$('poolCode').value.trim()});
  $('poolLeave').onclick=()=>{if(confirm('退出将停止提供文件、清空内存缓存。房主退出将结束本次共享池。'))poolDo('leave')};
  $('poolWarm').onchange=()=>poolDo('warm',$('poolWarm').checked);
- $('poolAdd').onclick=()=>poolDo('publish');$('poolStop').onclick=()=>poolDo('cancel');
- setInterval(refreshPool,800)
+ $('poolAdd').onclick=()=>poolDo('publish');$('poolStop').onclick=()=>{if(confirm('取消当前任务？未完成的下载数据将被删除。'))poolDo('cancel')};
+ setInterval(()=>{if(page==='pool')refreshPool()},800);
+ setInterval(()=>{if(page!=='pool')refreshPool()},3000)
+}
+
+if(window.nenePool){
+ $('windowsHome').hidden=$('windowsTab').hidden=false;
+ $('windowsHome').onclick=()=>tab('windowsTools');
+ const messages={
+  web:'已请求打开原版浏览器控制台。保留命令窗口，无法打开时查看窗口内的提示。',
+  admin:'请查看 Windows 权限提示。若取消授权，仍可使用普通模式。',
+  download:'请在下载窗口中查看进度。缓存位于 WindowsTools 下的 app/cache。',
+  menu:'请切换到原版菜单，按 5 进行系统优化，按 4 安装软件和运行库。',
+  check:'体检已发起，请在命令窗口查看结果。'
+ };
+ const buttons=all('[data-windows]');
+ for(const b of buttons)b.onclick=async()=>{
+  const mode=b.dataset.windows;
+  for(const el of buttons)el.disabled=true;
+  try{
+   const ok=await window.nenePool.call('windows',mode);
+   $('windowsStatus').textContent=ok?messages[mode]:'已取消。';
+   if(ok)addEvent('Windows 工具箱','请求打开 · '+(b.querySelector('b')||b).textContent.trim())
+  }catch(e){$('windowsStatus').textContent=e.message}
+  finally{setTimeout(()=>{for(const el of buttons)el.disabled=false},1200)}
+ }
+}
+
+function speedButton(row,f){
+ if(f.mine||!f.size)return;
+ const b=document.createElement('button');b.textContent='测速';b.title='从该文件只读最多 16 MiB，不写本机磁盘';
+ b.onclick=()=>poolDo('benchmark',f.id);row.append(b)
+}
+if(window.nenePool){
+ $('storageTab').hidden=false;
+ const call=(op,arg)=>window.nenePool.call(op,arg);
+ const box=$('storageTools'),out=$('storageMessage');
+ function bind(id,fn){$(id).onclick=()=>runStorage(fn)}
+ async function runStorage(fn){
+  if(box.dataset.pending)return;
+  box.dataset.pending='yes';
+  const buttons=[...box.querySelectorAll('button,input')].filter(x=>!x.disabled);
+  for(const b of buttons)b.disabled=true;
+  out.textContent='宁宁正在检查，请稍候…';
+  const timer=setInterval(async()=>{try{const msg=await call('storageStatus');if(msg&&box.dataset.pending)out.textContent=msg}catch{}},700);
+  try{out.textContent=await fn()||'已取消操作。'}
+  catch(e){out.textContent=e.message.replace(/^.*?Error: /,'')}
+  finally{clearInterval(timer);delete box.dataset.pending;for(const b of buttons)b.disabled=false}
+ }
+ const el=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node};
+ let picks=[];
+ async function scan(mode){
+  const result=await call('vmScan',mode);if(!result)return;
+  picks=[];$('vmRows').replaceChildren();
+  for(const r of result.rows){
+   const card=el('div','');card.className='vmCard';
+   const chk=el('input','');chk.type='checkbox';chk.disabled=!!r.problem;
+   const title=el('label','');title.append(chk,' '+r.config);
+   card.append(title,el('small',r.root));
+   if(r.problem)card.append(el('p','已拦截 · '+r.problem));
+   else{
+    const input=el('input','');input.value=r.name;input.maxLength=180;input.setAttribute('aria-label','目标文件夹名称');
+    const label=el('label','新目录名　');label.append(input);
+    card.append(el('small',poolBytes(r.bytes)+' · '+r.disks+' 个磁盘相关文件'),label);
+    picks.push({id:r.id,chk,input})
+   }
+   $('vmRows').append(card)
+  }
+  return '找到 '+result.rows.length+' 台，可选 '+picks.length+' 台。'+(result.skipped?'有 '+result.skipped+' 处无法读取。':'')+(result.limited?'已达到扫描上限，请缩小目录。':'')+' 没找到时请选择具体目录。'
+ }
+ bind('scanCommon',()=>scan('common'));bind('scanDir',()=>scan('choose'));
+ bind('chooseDest',async()=>{
+  const dir=await call('vmDest');if(dir)$('destText').textContent=dir;
+  return dir?'已选择目标位置。可填写新文件夹名，将选中的虚拟机一起放进去。':''
+ });
+ bind('moveMachines',async()=>{
+  const items=picks.filter(p=>p.chk.checked).map(p=>({id:p.id,name:p.input.value}));
+  const result=await call('vmMove',{items,folder:$('groupName').value,recycle:$('recycleOriginal').checked});
+  if(result){$('vmRows').replaceChildren();picks=[];$('groupName').value='';addEvent('虚拟机整理','请核对整理结果',result)}
+  $('recycleOriginal').checked=false;
+  return result
+ });
+ async function handleEject(op,arg,d){
+  const result=await call(op,arg);
+  if(!result)return '已取消操作。';
+  const rows=$('usbRows');rows.replaceChildren();
+  addEvent('USB 磁盘','弹出请求结果',result.message);
+  if(result.folders.length){
+   rows.append(el('h3','本盘文件夹窗口'),el('small','这些窗口可能与占用有关。关闭窗口可能影响同一窗口的其他标签页。'));
+   for(const f of result.folders){
+    const line=el('div','');line.className='row';
+    const close=el('button','关闭此窗口…');
+    close.onclick=()=>runStorage(()=>handleEject('usbResolve',{id:f.id,mode:'folder'},d));
+    line.append(el('b',f.folder),close);rows.append(line)
+   }
+  }
+  if(result.apps.length){
+   rows.append(el('h3',d.letters.join('、')+' · 占用程序'),el('small','先保存所有窗口里的工作。建议先正常关闭，强制结束可能丢失未保存的内容。'));
+   for(const a of result.apps){
+    const line=el('div','');line.className='row';
+    const close=el('button','正常关闭'),force=el('button','强制结束…');force.className='endApp';
+    for(const [button,mode] of [[close,'close'],[force,'force']]){
+     button.onclick=()=>runStorage(()=>handleEject('usbResolve',{id:a.id,mode},d))
+    }
+    line.append(el('b',a.exe+' · PID '+a.pid),close,force);rows.append(line)
+   }
+  }
+  return result.message
+ }
+ bind('usbRefresh',async()=>{
+  const devices=await call('usbList');$('usbRows').replaceChildren();
+  for(const d of devices){
+   const line=el('div','');line.className='row';
+   const action=el('button','安全弹出');
+   action.onclick=()=>runStorage(()=>handleEject('usbEject',d.id,d));
+   line.append(el('strong',d.letters.join('  ')+' · '+d.model),el('small',poolBytes(d.bytes)+' · '+d.partitions+' 个分区'),action);
+   $('usbRows').append(line)
+  }
+  return devices.length?'请核对设备和所有盘符。弹出将影响整块磁盘。':'没有检测到可安全请求弹出的 USB 磁盘。'
+ });
 }

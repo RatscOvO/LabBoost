@@ -62,6 +62,9 @@ if($KeepLog){$script:LabKeepGhostLog=$true}
 $script:LabSafeMode=[bool]$SafeMode
 if($SafeMode){$Config.settings.allowAutoPurgeMedium=$false;$Config.settings.enableIfeoShieldInPipeline=$false;$IncludeMedium=$false;$EnvironmentClean=$false}
 Initialize-LabLogger -RootDir $RootDir
+if($env:LABBOOST_TASK_LIVE -eq "1"){
+ $script:LabLiveFile=Join-Path (Join-Path $RootDir "logs") "web-live.log"
+}
 $IsAdmin=Test-IsAdministrator
 $script:PipelineMirrorContext=$null
 function Reset-LabRunStats{
@@ -81,12 +84,14 @@ $script:LabPipelineStepIndex=0;$script:LabPipelineStepTotal=16
 function Invoke-PipelineStep{
 param([string]$Name,[scriptblock]$Action,[switch]$ReadOnly,[switch]$FailureWhenFalse)
 $script:LabPipelineStepIndex++
+Write-LabLog "[步骤 $script:LabPipelineStepIndex/$script:LabPipelineStepTotal] $Name" "STEP"
 Write-LabProgressBar -Current $script:LabPipelineStepIndex -Total $script:LabPipelineStepTotal -Name $Name
 return Invoke-LabStepSafely -Name $Name -Action $Action -ReadOnly:$ReadOnly -FailureWhenFalse:$FailureWhenFalse
 }
 function Invoke-PipelineSkip{
 param([string]$Name,[string]$Reason)
 $script:LabPipelineStepIndex++
+Write-LabLog "[步骤 $script:LabPipelineStepIndex/$script:LabPipelineStepTotal] $Name" "STEP"
 Write-LabProgressBar -Current $script:LabPipelineStepIndex -Total $script:LabPipelineStepTotal -Name $Name
 return Add-LabStepResult -Name $Name -Status "Skipped" -Reason $Reason
 }

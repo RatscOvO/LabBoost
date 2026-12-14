@@ -97,7 +97,10 @@ function Get-LabPlainTextTail {
     $fs = $null; $sr = $null
     try {
         $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $partial = $fs.Length -gt 65536
+        if ($partial) { [void]$fs.Seek(-65536,[System.IO.SeekOrigin]::End) }
         $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+        if ($partial) { [void]$sr.ReadLine() }
         $queue = New-Object System.Collections.Generic.Queue[string]
         while (-not $sr.EndOfStream) {
             $line = $sr.ReadLine()
@@ -1023,7 +1026,32 @@ function Get-LabWebTaskStatus {
             $percent = [int][math]::Round(100.0 * $terminal / $total)
             if ($state -eq "completed") { $percent = 100 }
         }
-        return @{ state = $state; kind = [string]$st.kind; current = [string]$st.current
+        $elapsed = 0; $quiet = 0; $stage = ""; $step = 0; $steps = 0; $detail = ""
+        if ($state -eq "running" -and $st.current -and $st.updated) {
+            $start = [datetime]::Parse([string]$st.updated)
+            $now = Get-Date
+            $elapsed = [math]::Max(0.0,($now - $start).TotalSeconds)
+            $last = $start
+            $live = Join-Path $paths.Dir "web-live.log"
+            foreach ($file in @(($paths.Log + ".out"), ($paths.Log + ".err"), $live)) {
+                $item = Get-Item -LiteralPath $file -ErrorAction SilentlyContinue
+                if (!$item -or !$item.Length -or $item.LastWriteTime -lt $start) { continue }
+                $lines = @(Get-LabPlainTextTail -Path $file -TailLines 30)
+                if ($lines.Count -and $item.LastWriteTime -ge $last) {
+                    $last = $item.LastWriteTime
+                    $detail = [string]$lines[-1] -replace '^\[[0-9 :-]+\]\[\w+\] ','' -replace 'https?://\S+', '[链接]'
+                }
+                $tail += $lines
+            }
+            $quiet = [math]::Max(0.0,($now - $last).TotalSeconds)
+            $marker = @(Get-LabPlainTextTail -Path ($live + ".stage") -TailLines 1)
+            if ($marker.Count -and $marker[0] -match '^\[步骤 (\d+)/(\d+)\] (.+)$') {
+                $step = [int]$Matches[1]; $steps = [int]$Matches[2]; $stage = $Matches[3]
+                if ($total -eq 1 -and $steps -gt 0) { $percent = [math]::Floor(100 * ($step - 1) / $steps) }
+            }
+        }
+        return @{ elapsedSec = [int]$elapsed; quietSec = [int]$quiet; stage = $stage; step = $step; stepTotal = $steps; detail = $detail
+                  state = $state; kind = [string]$st.kind; current = [string]$st.current
                   index = [int]$st.index; total = $total; percent = $percent
                   pid = [int]$st.pid; logTail = $tail; message = [string]$st.message
                   queue = $queueSnapshot }
@@ -1169,6 +1197,11 @@ while ($true) {
             }
             return $null
         }
+        $live = Join-Path (Split-Path -Parent $q.logPath) "web-live.log"
+        foreach ($file in @($live, ($live + ".stage"))) {
+            [System.IO.File]::WriteAllText($file,"")
+        }
+        $env:LABBOOST_TASK_LIVE = "1"
         $next.state = "running"
         Write-Queue -Queue $q
         $doneCount = @($q.tasks | Where-Object { $_.state -in @("done", "failed", "cancelled") }).Count
@@ -1183,7 +1216,7 @@ while ($true) {
     if (-not $claimed) {
         $emptyRounds++
         if ($emptyRounds -ge 2) { break }
-        Start-Sleep -Milliseconds 1500
+        Start-Sleep -Milliseconds 450
         continue
     }
     $emptyRounds = 0

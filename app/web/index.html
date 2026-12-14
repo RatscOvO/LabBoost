@@ -610,6 +610,9 @@ nav.side{top:71px;max-height:calc(100vh - 84px);overflow:auto}
           <div class="sk-grid"><div class="sk" style="height:64px"></div><div class="sk" style="height:64px"></div>
             <div class="sk" style="height:64px"></div><div class="sk" style="height:64px"></div></div>
         </div>
+        <button id="liveRun" type="button" class="btn" style="display:none;width:100%;text-align:left;white-space:normal;height:auto;padding:16px;margin-bottom:12px;background:#e1f8f4;color:#185a5b;overflow-wrap:anywhere">
+          <strong id="liveStage"></strong><br><span id="liveDetail"></span><br><small id="liveTime"></small>
+        </button>
         <div class="hero">
           <div class="hero-main">
             <div class="orb" id="heroOrb" aria-hidden="true"></div>
@@ -2370,10 +2373,17 @@ function taskStateLabel(st) {
 }
 function renderTask(task) {
   var cap = $("taskCapsule");
+  var active = task && task.state === "running";
+  $("liveRun").style.display = active ? "block" : "none";
+  if (active) {
+    $("liveStage").textContent = (task.current || "队列切换中") + (task.stage ? " · 第 " + task.step + "/" + task.stepTotal + " 步　" + task.stage : "");
+    $("liveDetail").textContent = (task.detail || "等待下一条执行记录…").slice(0,200);
+    $("liveTime").textContent = "本项已用 " + (task.elapsedSec || 0) + " 秒 · " + (task.quietSec || 0) + " 秒没有新输出" + (task.quietSec >= 45 ? " · 请检查安装窗口或网络，避免重复提交" : "") + "　查看日志 ›";
+  }
   if (!task || task.state === "idle") { cap.classList.remove("show"); return; }
   var pct = clampPct(task.percent);
   cap.classList.add("show");
-  $("taskPct").textContent = Math.round(pct) + "%";
+  $("taskPct").textContent = active && !pct ? "…" : Math.round(pct) + "%";
   $("taskRingFg").style.strokeDashoffset = String(100.5 * (1 - pct / 100));
   $("taskRingFg").style.stroke = task.state === "failed" || task.state === "interrupted" ? "#EF4444"
     : task.state === "completed" ? "#10B981" : "#2563EB";
@@ -2381,7 +2391,7 @@ function renderTask(task) {
   $("taskMain").textContent = task.state === "running"
     ? ("[" + phaseText + "] " + (Number(task.index) + 1) + "/" + task.total + "：" + (task.current || ""))
     : ("[" + phaseText + "] " + (task.message || task.state));
-  $("taskSub").textContent = task.state === "running" ? "后台串行执行中 · 点击看阶段与日志" : ("阶段：" + phaseText + " · 点击看日志");
+  $("taskSub").textContent = task.state === "running" ? (task.stage || "后台执行中") + " · " + (task.elapsedSec || 0) + " 秒 · 日志" : ("阶段：" + phaseText + " · 点击看日志");
   if ($("taskDrawerSub")) {
     $("taskDrawerSub").textContent = "当前阶段：" + phaseText + (task.current ? (" · " + task.current) : "") + "（串行队列实时日志）";
   }
@@ -2398,6 +2408,7 @@ function renderTask(task) {
   taskWasRunning = task.state === "running";
 }
 safeInit("任务胶囊", function () {
+  $("liveRun").onclick = function () { $("taskDrawer").classList.add("show"); };
   $("taskCapsule").addEventListener("click", function () { $("taskDrawer").classList.toggle("show"); });
 });
 
